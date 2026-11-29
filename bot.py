@@ -1314,7 +1314,15 @@ def send_plort_market(chat_id: int, user_id: int) -> None:
         # Largo plorts are never a separate market item. A Largo only produces
         # the two ordinary parent plorts, so dynamically generated largo__ keys
         # must never appear in /market.
-        if slime_key == "tarr_slime" or str(slime_key).startswith("largo__"):
+        # Market is for real slime plorts only. Largo keys are dynamic
+        # entries injected by largo_ui and must never become market rows.
+        key_text = str(slime_key)
+        display_name = str(slimes[slime_key].get("Name", slime_key))
+        if (
+            key_text == "tarr_slime"
+            or key_text.startswith("largo__")
+            or " ларго" in display_name.lower()
+        ):
             continue
         price, delta = get_plort_price(slime_key)
         arrow = "📈" if delta > 0 else ("📉" if delta < 0 else "➖")
