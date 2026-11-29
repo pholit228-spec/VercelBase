@@ -123,6 +123,8 @@ def _get_legacy_bot():
         install_glitch_food(_legacy_bot)
         from top_system import install as install_top_system
         install_top_system(_legacy_bot)
+        from largo_ui import install as install_largo_ui
+        install_largo_ui(_legacy_bot)
 
     if not _db_checked:
         import pg_migrate
