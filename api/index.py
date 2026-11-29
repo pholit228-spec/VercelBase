@@ -58,8 +58,6 @@ def _load_legacy_bot():
     path = Path(__file__).resolve().parent.parent / "bot.py"
     source = path.read_text(encoding="utf-8")
 
-    # bot.py is large and contains the working business logic. We keep it intact,
-    # but swap its Telegram transport module before executing it.
     source = source.replace(
         "import telebot\n    from telebot import apihelper",
         "import aiogram_legacy as telebot\n    from aiogram_legacy import apihelper",
@@ -68,7 +66,6 @@ def _load_legacy_bot():
 
     tree = ast.parse(source, filename=str(path))
 
-    # Disable only the old top-level startup() call. Webhook lifecycle belongs here.
     kept = []
     removed = 0
     for node in tree.body:
@@ -111,14 +108,9 @@ def _get_legacy_bot():
     if _legacy_bot is None:
         print("[startup] loading bot.py with aiogram transport", flush=True)
         _legacy_bot = _load_legacy_bot()
-        # bot.py's favorite-food check uses SLIME_ENGLISH_NAMES. Keep the
-        # custom Shimmer Slime mapping in sync with the food catalog, where
-        # 🎼Перезвон is already marked as favorite_of=Shimmer Slime.
         if isinstance(getattr(_legacy_bot, "SLIME_ENGLISH_NAMES", None), dict):
             _legacy_bot.SLIME_ENGLISH_NAMES["shimmer_slime"] = "Shimmer Slime"
 
-        # Standalone food extensions are loaded after bot.py so the huge legacy
-        # file stays untouched. This registers custom foods through decorators.
         from glitch_food import install as install_glitch_food
         install_glitch_food(_legacy_bot)
         from top_system import install as install_top_system
@@ -139,8 +131,6 @@ async def _dispatch_update(raw: dict):
     legacy = _get_legacy_bot()
     bot = Bot(BOT_TOKEN)
 
-    # The legacy synchronous facade sends all Telegram API calls through
-    # this exact aiogram Bot and this request's event loop.
     legacy.bot.bind(bot, asyncio.get_running_loop())
 
     try:
@@ -215,7 +205,6 @@ async def _handle_group_features(message):
 
     text_value = (message.text or "").strip()
 
-    # Only the configured Telegram user ID may change the greeting.
     if text_value.startswith("/setgreet"):
         admin_id = os.environ.get("ADMIN_ID", "").strip()
         if admin_id and str(message.from_user.id) == admin_id:
@@ -235,7 +224,6 @@ async def _handle_group_features(message):
         greeting = _group_greeting(chat.id)
         if greeting:
             for member in message.new_chat_members:
-                # Greet both human users and bots that join the group.
                 await message.answer(f"{member.full_name}, {greeting}")
 
     return False
@@ -243,39 +231,36 @@ async def _handle_group_features(message):
 
 @_router.message()
 async def _all_messages(message):
-    # Global moderation runs before group commands and the legacy bot.
-    # It applies to everyone, including moderators/admins.
     from ad_filter import handle_message as handle_ad_filter
     if await handle_ad_filter(message):
         return
 
     legacy = _get_legacy_bot()
 
-    # Explicit manual garden harvest: /getfood 1, забрать 1, урожай 1.
-    # It runs before automatic mature-cycle collection so the requested slot
-    # is handled deterministically and only that one bed is harvested.
     from garden_getfood import handle_message as handle_getfood
     if await handle_getfood(message, legacy):
         return
 
-    # Collect mature garden cycles before any command is handled.
     from garden_harvest_notify import handle_message as handle_garden_harvest
     await handle_garden_harvest(message, legacy)
 
     if await _handle_group_features(message):
         return
 
-    # Global Largo genetics system is handled before trade and legacy commands.
     from largo_system import handle_message as handle_largo_message
     if await handle_largo_message(legacy, message):
         return
 
-    # Global trade system is handled before legacy commands.
     from trade_system import handle_message as handle_trade_message
     if await handle_trade_message(legacy, message):
         return
 
     await legacy.bot.dispatch_message(message)
+
+    # Keep the existing /help output from bot.py and add Largo rules to it
+    # without touching the large legacy help handler.
+    from largo_help import handle_message as handle_largo_help
+    await handle_largo_help(message)
 
 
 @_router.callback_query()
@@ -370,8 +355,6 @@ async def webhook():
 
         print(f"[webhook] received update_id={update_id}", flush=True)
 
-        # The unique PostgreSQL key makes this safe across concurrent
-        # serverless instances and survives cold starts/redeployments.
         if not _claim_update(update_id):
             print(f"[webhook] duplicate ignored update_id={update_id}", flush=True)
             return "Duplicate ignored", 200
@@ -389,14 +372,11 @@ async def webhook():
                 _finish_update(update_id, "failed")
             except Exception:
                 traceback.print_exc(file=sys.stderr)
-            # The update may already have sent messages before the exception.
-            # A 200 prevents Telegram from replaying and duplicating those sends.
             return "Processed with handler error; replay suppressed", 200
 
         try:
             _finish_update(update_id, "completed")
         except Exception:
-            # The committed claim still blocks duplicate deliveries.
             print(
                 f"[webhook] could not mark completed update_id={update_id}",
                 file=sys.stderr,
