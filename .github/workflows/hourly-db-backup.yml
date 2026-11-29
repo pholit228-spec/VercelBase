@@ -1,0 +1,46 @@
+name: Hourly database backup
+
+on:
+  schedule:
+    - cron: "17 * * * *"
+  workflow_dispatch:
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Install PostgreSQL client
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client
+
+      - name: Create PostgreSQL backup
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: |
+          if [ -z "${DATABASE_URL:-}" ]; then
+            echo "::error::GitHub Actions secret DATABASE_URL is not configured"
+            exit 1
+          fi
+
+          mkdir -p backups
+          timestamp="$(date -u +'%Y-%m-%d_%H-%M-%S')"
+          backup="backups/botik-${timestamp}.dump"
+
+          pg_dump "$DATABASE_URL"             --format=custom             --no-owner             --no-privileges             --file="$backup"
+
+          echo "Backup created: $backup"
+          ls -lh "$backup"
+
+          # Basic integrity check without exposing database credentials.
+          pg_restore --list "$backup" >/dev/null
+
+      - name: Upload backup
+        uses: actions/upload-artifact@v4
+        with:
+          name: botik-db-backup-${{ github.run_id }}
+          path: backups/*.dump
+          if-no-files-found: error
+          retention-days: 30
