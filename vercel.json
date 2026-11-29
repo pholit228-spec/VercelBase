@@ -15,5 +15,11 @@
       "src": "/",
       "dest": "/api/index.py"
     }
+  ],
+  "crons": [
+    {
+      "path": "/cron/db-backup",
+      "schedule": "0 * * * *"
+    }
   ]
 }
