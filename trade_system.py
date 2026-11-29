@@ -6,7 +6,7 @@ from pg_backend import connect
 FEE=75; SLOTS=9
 TRADE={"trade","трейд","обмен","размен"}
 ACCEPT={"confirm","подтвердить","принять"}
-YES={"yes","да"}; NO={"no","нет"}
+YES={"yes","да"}; NO={"no","нет","отклонить","отклонитьтрейд","decline","reject"}
 ADD={"add","добавить","новый"}; REMOVE={"remove","убрать","удалить"}; CLEAR={"clear","очистить"}
 _READY=False
 
@@ -221,8 +221,8 @@ async def vote(legacy,msg,bot,yes):
     sid=str(r["id"]);c=connect()
     try:
         if not yes:
-            c.execute("UPDATE trade_sessions SET status='active',initiator_yes=FALSE,target_yes=FALSE,updated_at=? WHERE id=?",(time.time(),sid));c.commit()
-            await msg.answer("Трейд отклонён. Состав можно изменить и подтвердить снова.");return
+            c.execute("UPDATE trade_sessions SET status='declined',initiator_yes=FALSE,target_yes=FALSE,updated_at=? WHERE id=?",(time.time(),sid));c.commit()
+            await msg.answer("Трейд отклонён. Он закрыт, и можно начать новый трейд.");return
         c.execute("UPDATE trade_sessions SET status='voting',initiator_yes=CASE WHEN initiator_id=? THEN TRUE ELSE initiator_yes END,target_yes=CASE WHEN target_id=? THEN TRUE ELSE target_yes END,updated_at=? WHERE id=?",(me,me,time.time(),sid));c.commit()
     finally:c.close()
     r=session(sid)
