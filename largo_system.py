@@ -329,6 +329,18 @@ def _favorite_food_ids(legacy, parents):
     return result
 
 
+
+def _parent_likes_food(legacy, parent: str, food_item: dict, favorite_ids: set) -> bool:
+    """Return whether this specific Largo parent considers the food a favorite."""
+    food_id = str(food_item.get("id"))
+    if food_id == "spicy_tofu":
+        return False
+    if food_id not in favorite_ids:
+        return False
+    # favorite_ids is the union of both parents' favorites, so resolve the
+    # specific parent again instead of treating every Largo favorite as both.
+    return food_id in _favorite_food_ids(legacy, (parent,))
+
 def _allowed_categories(legacy, parents):
     diets = getattr(legacy, "SLIME_DIETS", {}) or {}
     result = set()
@@ -410,9 +422,15 @@ async def _feed_largo(legacy, message, target_key: str, food_item: dict):
                WHERE id=? AND user_id=?""",
             (last_fed, now, int(instance["id"]), user_id),
         )
-        import random
-        plort_count = random.randint(2, 4) if favorite else 1
-        for parent in parents:
+        # Each parent gets plorts independently:
+        # - if this parent likes the food: 2 plorts
+        # - otherwise: 1 plort
+        # Never more than 2 plorts of one parent type from one Largo feeding.
+        plort_counts = {
+            parent: 2 if _parent_likes_food(legacy, parent, food_item, favorite_ids) else 1
+            for parent in parents
+        }
+        for parent, plort_count in plort_counts.items():
             cur = conn.execute(
                 """UPDATE plort_inventory
                    SET quantity=quantity+?
