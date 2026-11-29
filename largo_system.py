@@ -250,13 +250,21 @@ def _pick_instance(conn, user_id: int, key: str, instance_number: int = 1):
 def _parse_instance_selector(name: str):
     """Return (name_without_selector, 1-based instance number).
 
-    Supported forms: мяуровый #2 and мяуровый №2.
+    Supported forms:
+      мяуровый #2
+      мяуровый №2
+      мяуровый-розовый #2
+      мяуровый-розовый ларго #2
+
+    The selector belongs to the Largo name, so it is removed before
+    resolving the display name.
     """
-    match = re.search(r"(?:^|\s)[#№](\d+)\s*$", str(name).strip())
+    value = re.sub(r"\s+", " ", str(name).strip())
+    match = re.search(r"(?:^|\s)[#№](\d+)\s*$", value)
     if not match:
-        return str(name).strip(), 1
+        return value, 1
     number = int(match.group(1))
-    base = str(name)[:match.start()].strip()
+    base = value[:match.start()].strip()
     return base, number
 
 
@@ -281,7 +289,11 @@ def _convert_instance(conn, user_id: int, instance_id: int, old_key: str, new_ke
 
 async def _cross(legacy, message, rest: str):
     user_id = int(message.from_user.id)
-    target, plort = _find_crossing_keys(legacy, user_id, rest)
+
+    # A selector may be attached to the source slime/Largo:
+    # /ларго мяуровый-розовый #2 третий плорт
+    base_rest, instance_number = _parse_instance_selector(rest)
+    target, plort = _find_crossing_keys(legacy, user_id, base_rest)
     if not target or not plort:
         await message.answer(
             "🧬 Использование: /ларго [слайм] [плорт]\n"
@@ -306,6 +318,9 @@ async def _cross(legacy, message, rest: str):
             "💀 Ларго превратился в Варра!\n"
             f"Поглощён плорт: {legacy.load_slimes().get(plort, {}).get('Name', plort)}"
         )
+    # Keep the instance selector visible in the response when the user used one.
+    if instance_number > 1:
+        result = result + f"\n🎯 Выбран экземпляр #{instance_number}"
     else:
         if target == plort:
             await message.answer("❌ Нельзя скрестить слайма с его собственным плортом.")
@@ -321,7 +336,7 @@ async def _cross(legacy, message, rest: str):
     conn = connect()
     try:
         _repair_largo_inventory(conn, user_id)
-        instance = _pick_instance(conn, user_id, target)
+        instance = _pick_instance(conn, user_id, target, instance_number)
         if not instance:
             conn.rollback()
             await message.answer("❌ У вас нет такого слайма в коллекции.")
@@ -375,6 +390,9 @@ def _parse_largo_food(legacy, user_id: int, rest: str):
     tokens = rest.split()
     if len(tokens) < 2:
         return None, None, 1
+
+    # First try the normal split-based parser. This supports food names
+    # containing multiple words and keeps the old command behaviour.
     for split_at in range(1, len(tokens)):
         target_text = " ".join(tokens[:split_at])
         food_text = " ".join(tokens[split_at:])
@@ -385,6 +403,20 @@ def _parse_largo_food(legacy, user_id: int, rest: str):
             )
             if target and is_largo_key(target):
                 return target, food, instance_number
+
+    # Explicit fallback for "Largo #N food". Find the selector first,
+    # then resolve the Largo name on its left side.
+    selector = re.search(r"(?:^|\s)[#№](\d+)\s+", rest)
+    if selector:
+        instance_number = int(selector.group(1))
+        target_text = rest[:selector.start()].strip()
+        food_text = rest[selector.end():].strip()
+        food = _find_food(legacy, food_text)
+        if food:
+            target = _resolve_target(legacy, user_id, target_text)
+            if target and is_largo_key(target):
+                return target, food, instance_number
+
     return None, None, 1
 
 
