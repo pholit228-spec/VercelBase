@@ -48,7 +48,11 @@ def _base_display_name(slimes: dict, key: str) -> str:
     raw = slimes.get(key, {}).get("Name", key)
     raw = re.sub(r"[^\w\sа-яА-ЯёЁ-]", " ", str(raw))
     raw = re.sub(r"\s+", " ", raw).strip()
-    raw = re.sub(r"\s*(?:слайм|slime)\s*$", "", raw, flags=re.I)
+    # Legacy names may contain "слайм" in the middle (e.g. "Газява-слайм").
+    # Remove it anywhere so Largo names stay clean and searchable.
+    raw = re.sub(r"\s*(?:слайм|slime)\s*", " ", raw, flags=re.I)
+    raw = re.sub(r"\s*-\s*", "-", raw)
+    raw = re.sub(r"\s+", " ", raw).strip(" -")
     return raw or key
 
 
@@ -293,12 +297,36 @@ def _parse_largo_food(legacy, user_id: int, rest: str):
 
 
 def _favorite_food_ids(legacy, parents):
-    english = {_english_name(legacy, key) for key in parents}
-    return {
-        str(item.get("id"))
-        for item in getattr(legacy, "FOOD_ITEMS", []) or []
-        if item.get("favorite_of") in english
-    }
+    # Food catalog entries historically use English "favorite_of" names,
+    # while some older/custom slimes only have Russian display names.
+    # Compare normalized English mappings and display names so Largo keeps
+    # BOTH parents' real favorite foods.
+    slimes = legacy.load_slimes()
+    aliases = set()
+
+    def norm(value):
+        value = re.sub(r"[^\w\sа-яА-ЯёЁ-]", " ", str(value or "").lower())
+        value = re.sub(r"\s+", " ", value).strip()
+        return value
+
+    for key in parents:
+        english = _english_name(legacy, key)
+        display = _base_display_name(slimes, key)
+        aliases.add(norm(english))
+        aliases.add(norm(display))
+        aliases.add(norm(display + " slime"))
+        aliases.add(norm(english.replace(" Slime", "")))
+
+    result = set()
+    for item in getattr(legacy, "FOOD_ITEMS", []) or []:
+        favorite_of = norm(item.get("favorite_of"))
+        if favorite_of and any(
+            favorite_of == alias or
+            favorite_of.removesuffix(" slime") == alias.removesuffix(" slime")
+            for alias in aliases
+        ):
+            result.add(str(item.get("id")))
+    return result
 
 
 def _allowed_categories(legacy, parents):
