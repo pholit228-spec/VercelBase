@@ -1311,7 +1311,10 @@ def send_plort_market(chat_id: int, user_id: int) -> None:
     minutes, seconds = divmod(left, 60)
     rows = []
     for slime_key in slimes:
-        if slime_key == "tarr_slime": continue
+        # Dynamic Largo slimes are not separate market plorts: Largo produces
+        # the two ordinary parent plorts instead. Keep them out of /market.
+        if slime_key == "tarr_slime" or slime_key.startswith("largo__"):
+            continue
         price, delta = get_plort_price(slime_key)
         arrow = "📈" if delta > 0 else ("📉" if delta < 0 else "➖")
         sign = "+" if delta > 0 else ""
