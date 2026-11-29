@@ -388,7 +388,7 @@ def _parse_largo_food(legacy, user_id: int, rest: str):
     The #N/№N selector is removed before splitting target and food, so a
     numbered Largo can never accidentally turn into part of the food name.
     """
-    rest = re.sub(r"\\s+", " ", str(rest).strip())
+    rest = re.sub(r"\s+", " ", str(rest).strip())
     if not rest:
         return None, None, 1
 
@@ -398,13 +398,13 @@ def _parse_largo_food(legacy, user_id: int, rest: str):
     # In normal commands it sits between the Largo name and the food.
     # A selector in the food name is not meaningful, so the first valid
     # #N/№N token is treated as the instance selector.
-    selector = re.search(r"(?:^|\\s)[#№](\\d+)(?=\\s|$)", rest)
+    selector = re.search(r"(?:^|\s)[#№](\d+)(?=\s|$)", rest)
     if selector:
         instance_number = int(selector.group(1))
         if instance_number < 1:
             return None, None, 1
         rest = (rest[:selector.start()] + " " + rest[selector.end():]).strip()
-        rest = re.sub(r"\\s+", " ", rest)
+        rest = re.sub(r"\s+", " ", rest)
 
     tokens = rest.split()
     if len(tokens) < 2:
