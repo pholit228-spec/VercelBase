@@ -164,17 +164,44 @@ def _collection_remove_one(conn, user_id: int, key: str):
     return True
 
 
-def _pick_instance(conn, user_id: int, key: str):
+def _pick_instance(conn, user_id: int, key: str, instance_number: int = 1):
+    """Lock and return one exact owned instance.
+
+    instance_number is 1-based, so #2 means the second copy of the
+    same slime/Largo type. Without a selector we keep the old behaviour and
+    use the first instance.
+    """
+    if instance_number < 1:
+        return None
     rows = conn.execute(
         """SELECT *
            FROM slime_instances
            WHERE user_id=? AND slime_key=?
            ORDER BY id
-           LIMIT 1
+           LIMIT 1 OFFSET ?
            FOR UPDATE""",
-        (user_id, key),
+        (user_id, key, instance_number - 1),
     ).fetchall()
     return rows[0] if rows else None
+
+
+def _parse_instance_selector(name: str):
+    """Return (name_without_selector, 1-based instance number).
+
+    Supported forms: мяуровый #2 and мяуровый №2.
+    """
+    match = re.search(r"(?:^|\s)[#№](\d+)\s*$", str(name).strip())
+    if not match:
+        return str(name).strip(), 1
+    number = int(match.group(1))
+    base = str(name)[:match.start()].strip()
+    return base, number
+
+
+def _resolve_target_with_instance(legacy, user_id: int, name: str):
+    base_name, instance_number = _parse_instance_selector(name)
+    key = _resolve_target(legacy, user_id, base_name)
+    return key, instance_number
 
 
 def _convert_instance(conn, user_id: int, instance_id: int, old_key: str, new_key: str):
@@ -284,16 +311,18 @@ def _find_food(legacy, text: str):
 def _parse_largo_food(legacy, user_id: int, rest: str):
     tokens = rest.split()
     if len(tokens) < 2:
-        return None, None
+        return None, None, 1
     for split_at in range(1, len(tokens)):
         target_text = " ".join(tokens[:split_at])
         food_text = " ".join(tokens[split_at:])
         food = _find_food(legacy, food_text)
         if food:
-            target = _resolve_target(legacy, user_id, target_text)
+            target, instance_number = _resolve_target_with_instance(
+                legacy, user_id, target_text
+            )
             if target and is_largo_key(target):
-                return target, food
-    return None, None
+                return target, food, instance_number
+    return None, None, 1
 
 
 def _favorite_food_ids(legacy, parents):
@@ -349,7 +378,9 @@ def _allowed_categories(legacy, parents):
     return result
 
 
-async def _feed_largo(legacy, message, target_key: str, food_item: dict):
+async def _feed_largo(
+    legacy, message, target_key: str, food_item: dict, instance_number: int = 1
+):
     user_id = int(message.from_user.id)
     parents = largo_parents(target_key)
     if not parents:
@@ -374,7 +405,9 @@ async def _feed_largo(legacy, message, target_key: str, food_item: dict):
         return True
     conn = connect()
     try:
-        instance = _pick_instance(conn, user_id, target_key)
+        instance = _pick_instance(
+            conn, user_id, target_key, instance_number
+        )
         if not instance:
             conn.rollback()
             await message.answer("❌ У вас нет такого Ларго.")
@@ -454,10 +487,10 @@ async def _feed_largo(legacy, message, target_key: str, food_item: dict):
     p2 = slimes.get(parents[1], {}).get("Name", parents[1])
     label = "Любимая еда!" if favorite else "Съедено!"
     await message.answer(
-        f"🍽️ {largo_display_name(slimes, target_key)} покормлен!\n"
+        f"🍽️ {largo_display_name(slimes, target_key)} #{instance_number} покормлен!\n"
         f"• Еда: {food_item.get('name', food_id)}\n"
         f"• {label}\n"
-        f"• Плорты: +{plort_count} {p1} и +{plort_count} {p2}\n"
+        f"• Плорты: +{plort_counts[parents[0]]} {p1} и +{plort_counts[parents[1]]} {p2}\n"
         f"• Сытость: {round(new_satiety)}%"
     )
     return True
@@ -501,9 +534,13 @@ async def handle_message(legacy, message) -> bool:
     else:
         parts = raw.split(maxsplit=1)
         rest = parts[1].strip() if len(parts) > 1 else ""
-    target, food = _parse_largo_food(legacy, int(message.from_user.id), rest)
+    target, food, instance_number = _parse_largo_food(
+        legacy, int(message.from_user.id), rest
+    )
     if target and food:
-        return await _feed_largo(legacy, message, target, food)
+        return await _feed_largo(
+            legacy, message, target, food, instance_number
+        )
     return False
 
 
