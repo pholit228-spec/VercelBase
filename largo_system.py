@@ -95,17 +95,8 @@ def _repair_largo_inventory(conn, user_id: int):
            ORDER BY id""",
         (user_id, PREFIX + "%"),
     ).fetchall()
-    seen = set()
-    for row in rows:
-        key = str(row["slime_key"])
-        if key in seen:
-            conn.execute(
-                "DELETE FROM slime_instances WHERE id=? AND user_id=?",
-                (int(row["id"]), user_id),
-            )
-        else:
-            seen.add(key)
-
+    # Keep every physical instance: #2/#3 must refer to real rows.
+    # Only synchronize the aggregate collection count with those rows.
     keys = {str(r["slime_key"]) for r in rows}
     for key in keys:
         count = conn.execute(
