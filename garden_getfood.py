@@ -29,7 +29,6 @@ async def handle_message(message, legacy_bot) -> bool:
     slot = int(match.group(1))
     user_id = int(message.from_user.id)
 
-    # Reuse the legacy bot's configured garden period and food title/catalog.
     period = float(getattr(legacy_bot, "GROUND_PERIOD", 6 * 60 * 60))
     food_title = getattr(legacy_bot, "_food_title", lambda food_id: str(food_id))
 
@@ -37,17 +36,22 @@ async def handle_message(message, legacy_bot) -> bool:
 
     conn = connect()
     try:
+        # Lock only this user's selected bed for the duration of the
+        # transaction. This is reliable on PostgreSQL and avoids using
+        # cursor.rowcount as a CAS signal.
         row = conn.execute(
             """
             SELECT food_id, last_harvest
             FROM grounds
             WHERE user_id=? AND slot=?
+            FOR UPDATE
             """,
             (user_id, slot),
         ).fetchone()
 
         if not row:
             await message.answer(f"❌ Грядка №{slot} не найдена.")
+            conn.rollback()
             return True
 
         food_id = row["food_id"]
@@ -55,6 +59,7 @@ async def handle_message(message, legacy_bot) -> bool:
 
         if not food_id or last is None:
             await message.answer(f"🌱 Грядка №{slot} сейчас пустая.")
+            conn.rollback()
             return True
 
         now = time.time()
@@ -68,30 +73,26 @@ async def handle_message(message, legacy_bot) -> bool:
                 wait = f"{hours} ч {minutes} мин"
             else:
                 wait = f"{minutes} мин"
+
             await message.answer(
                 f"🌱 Грядка №{slot} ещё не созрела.\n"
                 f"До урожая: {wait}."
             )
+            conn.rollback()
             return True
 
-        # CAS update prevents the same harvest from being collected twice
-        # by concurrent webhook requests.
+        # Since the row is locked with FOR UPDATE, no second request can
+        # harvest the same bed until this transaction commits.
         new_last = float(last) + cycles * period
-        cur = conn.execute(
+
+        conn.execute(
             """
             UPDATE grounds
             SET last_harvest=?
-            WHERE user_id=? AND slot=? AND last_harvest=?
+            WHERE user_id=? AND slot=?
             """,
-            (new_last, user_id, slot, last),
+            (new_last, user_id, slot),
         )
-
-        if cur.rowcount != 1:
-            conn.rollback()
-            await message.answer(
-                "⚠️ Урожай уже забирается другим запросом. Попробуйте ещё раз."
-            )
-            return True
 
         cur = conn.execute(
             """
@@ -101,6 +102,7 @@ async def handle_message(message, legacy_bot) -> bool:
             """,
             (cycles, user_id, food_id),
         )
+
         if cur.rowcount == 0:
             conn.execute(
                 """
