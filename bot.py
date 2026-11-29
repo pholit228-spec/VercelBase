@@ -1311,9 +1311,10 @@ def send_plort_market(chat_id: int, user_id: int) -> None:
     minutes, seconds = divmod(left, 60)
     rows = []
     for slime_key in slimes:
-        # Dynamic Largo slimes are not separate market plorts: Largo produces
-        # the two ordinary parent plorts instead. Keep them out of /market.
-        if slime_key == "tarr_slime" or slime_key.startswith("largo__"):
+        # Largo plorts are never a separate market item. A Largo only produces
+        # the two ordinary parent plorts, so dynamically generated largo__ keys
+        # must never appear in /market.
+        if slime_key == "tarr_slime" or str(slime_key).startswith("largo__"):
             continue
         price, delta = get_plort_price(slime_key)
         arrow = "📈" if delta > 0 else ("📉" if delta < 0 else "➖")
@@ -2792,6 +2793,7 @@ def _food_norm(value: str) -> str:
     return re.sub(r"[^\w\sа-яё]", "", str(value).lower(), flags=re.I).strip()
 
 def _parse_food_suffix(rest: str):
+    """Parse '<slime> [#N] <food>' and keep an optional instance number."""
     tokens = rest.replace("_", " ").split()
     candidates = []
     for item in FOOD_ITEMS:
@@ -2803,10 +2805,18 @@ def _parse_food_suffix(rest: str):
                 if tail == alias_tokens:
                     candidates.append((len(alias_tokens), len(alias), item))
     if not candidates:
-        return None, None
+        return None, None, None
     suffix_count, _, item = max(candidates, key=lambda x: (x[0], x[1]))
-    slime_part = " ".join(tokens[:-suffix_count]).strip()
-    return slime_part, item
+    prefix = tokens[:-suffix_count]
+
+    instance_number = None
+    if prefix and re.fullmatch(r"#\\d+", prefix[-1]):
+        instance_number = int(prefix.pop()[1:])
+        if instance_number < 1:
+            return None, None, None
+
+    slime_part = " ".join(prefix).strip()
+    return slime_part, item, instance_number
 
 FEED_COOLDOWN_SECONDS = 2 * 60 * 60  # 2 часа между кормлениями одного и того же слайма
 
@@ -2968,7 +2978,7 @@ def eat_cmd(message):
             )
             return
     
-        slime_name, food_item = _parse_food_suffix(rest)
+        slime_name, food_item, requested_instance = _parse_food_suffix(rest)
         if not slime_name or not food_item:
             bot.reply_to(
                 message,
@@ -3061,10 +3071,21 @@ def eat_cmd(message):
             return
     
         now = time.time()
-        instance = min(
-            instances,
-            key=lambda r: get_satiety(slime_key, r["last_fed_at"], now),
-        )
+        if requested_instance is not None:
+            if requested_instance > len(instances):
+                bot.reply_to(
+                    message,
+                    f"❌ У вас нет экземпляра #{requested_instance} этого слайма.",
+                    parse_mode="MarkdownV2",
+                )
+                return
+            instance = instances[requested_instance - 1]
+        else:
+            # Without #N keep the old behaviour: feed the hungriest instance.
+            instance = min(
+                instances,
+                key=lambda r: get_satiety(slime_key, r["last_fed_at"], now),
+            )
         current = get_satiety(slime_key, instance["last_fed_at"], now)
         cooldown_left = get_feed_cooldown_remaining(instance, now)
         if cooldown_left > 0:
