@@ -81,6 +81,68 @@ def _resolve_builtin(legacy, name: str):
     return legacy.find_slime_key_by_name(name, legacy.load_slimes())
 
 
+def _repair_largo_inventory(conn, user_id: int):
+    """Keep Largo collection counts consistent with real instances.
+
+    Older releases could increment collections without creating a matching
+    slime_instances row. That made one Largo feedable while phantom copies
+    appeared in /collection. A Largo type is intended to exist only once per
+    user, so collapse duplicate physical rows and make collections mirror it.
+    """
+    rows = conn.execute(
+        """SELECT id, slime_key FROM slime_instances
+           WHERE user_id=? AND slime_key LIKE ?
+           ORDER BY id""",
+        (user_id, PREFIX + "%"),
+    ).fetchall()
+    seen = set()
+    for row in rows:
+        key = str(row["slime_key"])
+        if key in seen:
+            conn.execute(
+                "DELETE FROM slime_instances WHERE id=? AND user_id=?",
+                (int(row["id"]), user_id),
+            )
+        else:
+            seen.add(key)
+
+    keys = {str(r["slime_key"]) for r in rows}
+    for key in keys:
+        count = conn.execute(
+            "SELECT COUNT(*) AS n FROM slime_instances WHERE user_id=? AND slime_key=?",
+            (user_id, key),
+        ).fetchone()
+        n = int(count["n"] if count else 0)
+        if n:
+            conn.execute(
+                """INSERT INTO collections(user_id, slime_key, count)
+                   VALUES(?, ?, ?)
+                   ON CONFLICT(user_id, slime_key)
+                   DO UPDATE SET count=excluded.count""",
+                (user_id, key, n),
+            )
+        else:
+            conn.execute(
+                "DELETE FROM collections WHERE user_id=? AND slime_key=?",
+                (user_id, key),
+            )
+
+    phantom = conn.execute(
+        """SELECT slime_key FROM collections
+           WHERE user_id=? AND slime_key LIKE ?
+             AND slime_key NOT IN (
+                 SELECT slime_key FROM slime_instances
+                 WHERE user_id=? AND slime_key LIKE ?
+             )""",
+        (user_id, PREFIX + "%", user_id, PREFIX + "%"),
+    ).fetchall()
+    for row in phantom:
+        conn.execute(
+            "DELETE FROM collections WHERE user_id=? AND slime_key=?",
+            (user_id, str(row["slime_key"])),
+        )
+
+
 def _owned_largo_keys(user_id: int):
     conn = connect()
     try:
@@ -258,6 +320,7 @@ async def _cross(legacy, message, rest: str):
         )
     conn = connect()
     try:
+        _repair_largo_inventory(conn, user_id)
         instance = _pick_instance(conn, user_id, target)
         if not instance:
             conn.rollback()
@@ -405,6 +468,7 @@ async def _feed_largo(
         return True
     conn = connect()
     try:
+        _repair_largo_inventory(conn, user_id)
         instance = _pick_instance(
             conn, user_id, target_key, instance_number
         )
