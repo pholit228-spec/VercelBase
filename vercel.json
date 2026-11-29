@@ -4,14 +4,6 @@
     "api/index.py": {
       "maxDuration": 60,
       "includeFiles": "database.db"
-    },
-    "api/db_backup.py": {
-      "experimentalTriggers": [
-        {
-          "type": "schedule/v1beta"
-        }
-      ],
-      "maxDuration": 60
     }
   },
   "routes": [
@@ -27,7 +19,8 @@
   "schedules": {
     "hourly-db-backup": {
       "schedule": "0 * * * *",
-      "function": "api/db_backup.py",
+      "path": "/cron/db-backup",
+      "requestMethod": "POST",
       "timezone": "Asia/Almaty"
     }
   }
