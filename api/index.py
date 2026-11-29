@@ -263,6 +263,11 @@ async def _all_messages(message):
     if await _handle_group_features(message):
         return
 
+    # Global Largo genetics system is handled before trade and legacy commands.
+    from largo_system import handle_message as handle_largo_message
+    if await handle_largo_message(legacy, message):
+        return
+
     # Global trade system is handled before legacy commands.
     from trade_system import handle_message as handle_trade_message
     if await handle_trade_message(legacy, message):
