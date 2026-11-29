@@ -391,3 +391,22 @@ async def webhook():
         print("[webhook] ERROR before update claim", file=sys.stderr, flush=True)
         traceback.print_exc(file=sys.stderr)
         return "Webhook processing failed", 500
+
+
+@app.route("/cron/db-backup", methods=["POST"])
+def cron_db_backup():
+    """Run the hourly Neon backup when invoked by Vercel Cron."""
+    expected = os.environ.get("CRON_SECRET", "").strip()
+    authorization = request.headers.get("Authorization", "")
+    if not expected or authorization != f"Bearer {expected}":
+        abort(401)
+
+    try:
+        from db_backup import run_hourly_backup
+        result = run_hourly_backup()
+        print(f"[cron] database backup sent: {result}", flush=True)
+        return {"ok": True, **result}, 200
+    except Exception:
+        print("[cron] database backup failed", file=sys.stderr, flush=True)
+        traceback.print_exc(file=sys.stderr)
+        return {"ok": False, "error": "Backup failed"}, 500
