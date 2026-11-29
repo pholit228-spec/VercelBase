@@ -2818,7 +2818,7 @@ def _parse_food_suffix(rest: str):
     prefix = tokens[:-suffix_count]
 
     instance_number = None
-    if prefix and re.fullmatch(r"[#№]\\d+", prefix[-1]):
+    if prefix and re.fullmatch(r"[#№]\d+", prefix[-1]):
         instance_number = int(prefix.pop()[1:])
         if instance_number < 1:
             return None, None, None
