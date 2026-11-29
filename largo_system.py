@@ -378,38 +378,59 @@ def _find_food(legacy, text: str):
 
 
 def _parse_largo_food(legacy, user_id: int, rest: str):
+    """Parse Largo feeding commands without losing the instance selector.
+
+    Supported examples:
+      Розовый-Мяуровый ларго морковь
+      Розовый-Мяуровый ларго #2 морковь
+      Розовый-Мяуровый ларго №2 морковь
+
+    The #N/№N selector is removed before splitting target and food, so a
+    numbered Largo can never accidentally turn into part of the food name.
+    """
+    rest = re.sub(r"\\s+", " ", str(rest).strip())
+    if not rest:
+        return None, None, 1
+
+    instance_number = 1
+
+    # Extract the instance selector from anywhere in the Largo part.
+    # In normal commands it sits between the Largo name and the food.
+    # A selector in the food name is not meaningful, so the first valid
+    # #N/№N token is treated as the instance selector.
+    selector = re.search(r"(?:^|\\s)[#№](\\d+)(?=\\s|$)", rest)
+    if selector:
+        instance_number = int(selector.group(1))
+        if instance_number < 1:
+            return None, None, 1
+        rest = (rest[:selector.start()] + " " + rest[selector.end():]).strip()
+        rest = re.sub(r"\\s+", " ", rest)
+
     tokens = rest.split()
     if len(tokens) < 2:
         return None, None, 1
 
-    # First try the normal split-based parser. This supports food names
-    # containing multiple words and keeps the old command behaviour.
+    # Try every possible boundary between Largo name and food name.
+    # Prefer the candidate with the longest food expression, which keeps
+    # multi-word foods working while still accepting multi-word Largo names.
+    candidates = []
     for split_at in range(1, len(tokens)):
-        target_text = " ".join(tokens[:split_at])
-        food_text = " ".join(tokens[split_at:])
+        target_text = " ".join(tokens[:split_at]).strip()
+        food_text = " ".join(tokens[split_at:]).strip()
         food = _find_food(legacy, food_text)
-        if food:
-            target, instance_number = _resolve_target_with_instance(
-                legacy, user_id, target_text
-            )
-            if target and is_largo_key(target):
-                return target, food, instance_number
+        if not food:
+            continue
 
-    # Explicit fallback for "Largo #N food". Find the selector first,
-    # then resolve the Largo name on its left side.
-    selector = re.search(r"(?:^|\s)[#№](\d+)\s+", rest)
-    if selector:
-        instance_number = int(selector.group(1))
-        target_text = rest[:selector.start()].strip()
-        food_text = rest[selector.end():].strip()
-        food = _find_food(legacy, food_text)
-        if food:
-            target = _resolve_target(legacy, user_id, target_text)
-            if target and is_largo_key(target):
-                return target, food, instance_number
+        target = _resolve_target(legacy, user_id, target_text)
+        if target and is_largo_key(target):
+            candidates.append((len(_clean_name(food_text)), target, food))
 
-    return None, None, 1
+    if not candidates:
+        return None, None, 1
 
+    candidates.sort(key=lambda item: item[0], reverse=True)
+    _, target, food = candidates[0]
+    return target, food, instance_number
 
 def _favorite_food_ids(legacy, parents):
     # Food catalog entries historically use English "favorite_of" names,
