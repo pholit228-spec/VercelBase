@@ -249,9 +249,14 @@ async def _all_messages(message):
 
     legacy = _get_legacy_bot()
 
-    # Collect mature garden cycles before any command is handled. The legacy
-    # collector atomically advances each bed, so the same harvest cannot be
-    # granted twice by concurrent webhook requests.
+    # Explicit manual garden harvest: /getfood 1, забрать 1, урожай 1.
+    # It runs before automatic mature-cycle collection so the requested slot
+    # is handled deterministically and only that one bed is harvested.
+    from garden_getfood import handle_message as handle_getfood
+    if await handle_getfood(message, legacy):
+        return
+
+    # Collect mature garden cycles before any command is handled.
     from garden_harvest_notify import handle_message as handle_garden_harvest
     await handle_garden_harvest(message, legacy)
 
