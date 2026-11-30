@@ -28,11 +28,5 @@
       "requestMethod": "GET",
       "timezone": "Asia/Almaty"
     }
-  },
-  "crons": [
-    {
-      "path": "/cron/db-backup",
-      "schedule": "0 0 * * *"
-    }
-  ]
+  }
 }
