@@ -407,6 +407,69 @@ def health():
     return "OK", 200
 
 
+async def _cleanup_expired_bot_messages(limit=50):
+    """Best-effort cleanup on every webhook; avoids relying on sub-hour Vercel cron."""
+    try:
+        from pg_backend import connect
+        conn = connect()
+        try:
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS bot_message_cleanup (
+                    chat_id BIGINT NOT NULL,
+                    message_id BIGINT NOT NULL,
+                    sent_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                    PRIMARY KEY (chat_id, message_id)
+                )
+            """)
+            cur = conn.execute(
+                """
+                SELECT chat_id, message_id
+                FROM bot_message_cleanup
+                WHERE sent_at < NOW() - INTERVAL '30 seconds'
+                ORDER BY sent_at
+                LIMIT ?
+                """,
+                (limit,),
+            )
+            rows = cur.fetchall()
+            conn.commit()
+        finally:
+            conn.close()
+
+        if not rows:
+            return
+
+        bot = Bot(BOT_TOKEN)
+        deleted = 0
+        try:
+            for chat_id, message_id in rows:
+                try:
+                    await bot.delete_message(chat_id=chat_id, message_id=message_id)
+                    deleted += 1
+                except Exception as exc:
+                    print(
+                        f"[auto-delete] delete failed chat_id={chat_id} "
+                        f"message_id={message_id}: {exc}",
+                        file=sys.stderr,
+                        flush=True,
+                    )
+                conn2 = connect()
+                try:
+                    conn2.execute(
+                        "DELETE FROM bot_message_cleanup WHERE chat_id=? AND message_id=?",
+                        (chat_id, message_id),
+                    )
+                    conn2.commit()
+                finally:
+                    conn2.close()
+        finally:
+            await bot.session.close()
+
+        print(f"[auto-delete] webhook cleanup checked={len(rows)} deleted={deleted}", flush=True)
+    except Exception as exc:
+        print(f"[auto-delete] webhook cleanup failed: {exc}", file=sys.stderr, flush=True)
+
+
 @app.route("/webhook", methods=["POST"])
 async def webhook():
     _check_secret()
@@ -429,6 +492,7 @@ async def webhook():
 
         try:
             await _dispatch_update(raw)
+            await _cleanup_expired_bot_messages()
         except Exception:
             print(
                 f"[webhook] handler failed; update will not be replayed update_id={update_id}",
