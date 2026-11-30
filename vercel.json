@@ -21,10 +21,12 @@
       "dest": "/api/index.py"
     }
   ],
-  "crons": [
-    {
+  "schedules": {
+    "hourly-db-backup": {
+      "schedule": "0 * * * *",
       "path": "/cron/db-backup",
-      "schedule": "0 * * * *"
+      "requestMethod": "GET",
+      "timezone": "Asia/Almaty"
     }
-  ]
+  }
 }
