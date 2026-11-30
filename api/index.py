@@ -447,7 +447,7 @@ async def webhook():
         return "Webhook processing failed", 500
 
 
-@app.route("/cron/db-backup", methods=["POST"])
+@app.route("/cron/db-backup", methods=["GET", "POST"])
 def cron_db_backup():
     """Run the hourly Neon backup when invoked by Vercel Cron."""
     expected = os.environ.get("CRON_SECRET", "").strip()
