@@ -127,9 +127,63 @@ def _get_legacy_bot():
     return _legacy_bot
 
 
+async def _schedule_bot_message_deletion(bot: Bot, sent_message):
+    """Delete bot-sent messages 30 seconds after they are created."""
+    try:
+        await asyncio.sleep(30)
+        await bot.delete_message(
+            chat_id=sent_message.chat.id,
+            message_id=sent_message.message_id,
+        )
+        print(
+            f"[auto-delete] deleted message_id={sent_message.message_id} "
+            f"chat_id={sent_message.chat.id}",
+            flush=True,
+        )
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:
+        # Some Telegram messages/chats cannot be deleted. This must never
+        # break the webhook that created the message.
+        print(
+            f"[auto-delete] could not delete message: {exc}",
+            flush=True,
+        )
+
+
+def _install_auto_delete(bot: Bot) -> None:
+    """Wrap Telegram send methods so every bot message is deleted after 30s."""
+    methods = (
+        "send_message",
+        "send_photo",
+        "send_video",
+        "send_animation",
+        "send_audio",
+        "send_voice",
+        "send_document",
+        "send_sticker",
+        "send_location",
+        "send_contact",
+        "send_dice",
+        "send_game",
+        "send_venue",
+    )
+
+    for method_name in methods:
+        original = getattr(bot, method_name)
+
+        async def wrapped(*args, _original=original, **kwargs):
+            sent = await _original(*args, **kwargs)
+            asyncio.create_task(_schedule_bot_message_deletion(bot, sent))
+            return sent
+
+        setattr(bot, method_name, wrapped)
+
+
 async def _dispatch_update(raw: dict):
     legacy = _get_legacy_bot()
     bot = Bot(BOT_TOKEN)
+    _install_auto_delete(bot)
 
     legacy.bot.bind(bot, asyncio.get_running_loop())
 
