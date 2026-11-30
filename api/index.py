@@ -127,32 +127,46 @@ def _get_legacy_bot():
     return _legacy_bot
 
 
-async def _schedule_bot_message_deletion(bot: Bot, sent_message):
-    """Delete bot-sent messages 30 seconds after they are created."""
+def _track_bot_message(sent_message) -> None:
+    """Persist bot-sent group messages for reliable 30s cleanup."""
     try:
-        await asyncio.sleep(30)
-        await bot.delete_message(
-            chat_id=sent_message.chat.id,
-            message_id=sent_message.message_id,
-        )
-        print(
-            f"[auto-delete] deleted message_id={sent_message.message_id} "
-            f"chat_id={sent_message.chat.id}",
-            flush=True,
-        )
-    except asyncio.CancelledError:
-        raise
+        from pg_backend import connect
+
+        chat = sent_message.chat
+        if chat.type not in {"group", "supergroup"}:
+            return
+
+        conn = connect()
+        try:
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS bot_message_cleanup (
+                    chat_id BIGINT NOT NULL,
+                    message_id BIGINT NOT NULL,
+                    sent_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                    PRIMARY KEY (chat_id, message_id)
+                )
+            """)
+            conn.execute(
+                """
+                INSERT INTO bot_message_cleanup (chat_id, message_id, sent_at)
+                VALUES (?, ?, NOW())
+                ON CONFLICT (chat_id, message_id) DO NOTHING
+                """,
+                (chat.id, sent_message.message_id),
+            )
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
     except Exception as exc:
-        # Some Telegram messages/chats cannot be deleted. This must never
-        # break the webhook that created the message.
-        print(
-            f"[auto-delete] could not delete message: {exc}",
-            flush=True,
-        )
+        print(f"[auto-delete] could not track message: {exc}", file=sys.stderr, flush=True)
+
 
 
 def _install_auto_delete(bot: Bot) -> None:
-    """Wrap Telegram send methods so every bot message is deleted after 30s."""
+    """Track bot messages in groups; Vercel cron removes them after 30s."""
     methods = (
         "send_message",
         "send_photo",
@@ -174,7 +188,7 @@ def _install_auto_delete(bot: Bot) -> None:
 
         async def wrapped(*args, _original=original, **kwargs):
             sent = await _original(*args, **kwargs)
-            asyncio.create_task(_schedule_bot_message_deletion(bot, sent))
+            _track_bot_message(sent)
             return sent
 
         setattr(bot, method_name, wrapped)
@@ -445,6 +459,71 @@ async def webhook():
         print("[webhook] ERROR before update claim", file=sys.stderr, flush=True)
         traceback.print_exc(file=sys.stderr)
         return "Webhook processing failed", 500
+
+
+@app.route("/cron/cleanup-bot-messages", methods=["GET", "POST"])
+async def cron_cleanup_bot_messages():
+    """Delete tracked bot messages older than 30 seconds in groups."""
+    expected = os.environ.get("CRON_SECRET", "").strip()
+    authorization = request.headers.get("Authorization", "")
+    if expected and authorization != f"Bearer {expected}":
+        abort(401)
+
+    from pg_backend import connect
+
+    conn = connect()
+    try:
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS bot_message_cleanup (
+                chat_id BIGINT NOT NULL,
+                message_id BIGINT NOT NULL,
+                sent_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                PRIMARY KEY (chat_id, message_id)
+            )
+        """)
+        cur = conn.execute(
+            """
+            SELECT chat_id, message_id
+            FROM bot_message_cleanup
+            WHERE sent_at < NOW() - INTERVAL '30 seconds'
+            ORDER BY sent_at
+            LIMIT 100
+            """
+        )
+        rows = cur.fetchall()
+        conn.commit()
+    finally:
+        conn.close()
+
+    bot = Bot(BOT_TOKEN)
+    deleted = 0
+    try:
+        for chat_id, message_id in rows:
+            try:
+                await bot.delete_message(chat_id=chat_id, message_id=message_id)
+                deleted += 1
+            except Exception as exc:
+                print(
+                    f"[auto-delete] delete failed chat_id={chat_id} "
+                    f"message_id={message_id}: {exc}",
+                    file=sys.stderr,
+                    flush=True,
+                )
+
+            conn = connect()
+            try:
+                conn.execute(
+                    "DELETE FROM bot_message_cleanup WHERE chat_id=? AND message_id=?",
+                    (chat_id, message_id),
+                )
+                conn.commit()
+            finally:
+                conn.close()
+    finally:
+        await bot.session.close()
+
+    print(f"[auto-delete] checked={len(rows)} deleted={deleted}", flush=True)
+    return {"ok": True, "checked": len(rows), "deleted": deleted}, 200
 
 
 @app.route("/cron/db-backup", methods=["GET", "POST"])
