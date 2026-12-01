@@ -307,29 +307,36 @@ async def _handle_getdb(message):
     if text_value != "/getdb":
         return False
 
-    from pg_backend import connect
+    import psycopg
 
-    conn = connect()
+    database_url = (
+        os.environ.get("DATABASE_URL")
+        or os.environ.get("POSTGRES_URL")
+        or os.environ.get("POSTGRES_PRISMA_URL")
+    )
+    if not database_url:
+        raise RuntimeError("DATABASE_URL is missing")
+
+    conn = psycopg.connect(database_url, connect_timeout=10)
     try:
-        conn.execute("""
-            CREATE TABLE IF NOT EXISTS bot_db_backups (
-                id BIGSERIAL PRIMARY KEY,
-                file_id TEXT NOT NULL,
-                file_unique_id TEXT,
-                filename TEXT NOT NULL,
-                size_bytes BIGINT NOT NULL,
-                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-            )
-        """)
-        cur = conn.execute(
-            """
-            SELECT file_id, filename, size_bytes, created_at
-            FROM bot_db_backups
-            ORDER BY id DESC
-            LIMIT 1
-            """
-        )
-        row = cur.fetchone()
+        with conn.cursor() as cur:
+            cur.execute("""
+                CREATE TABLE IF NOT EXISTS bot_db_backups (
+                    id BIGSERIAL PRIMARY KEY,
+                    file_id TEXT NOT NULL,
+                    file_unique_id TEXT,
+                    filename TEXT NOT NULL,
+                    size_bytes BIGINT NOT NULL,
+                    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+                )
+            """)
+            cur.execute("""
+                SELECT file_id, filename, size_bytes, created_at
+                FROM bot_db_backups
+                ORDER BY id DESC
+                LIMIT 1
+            """)
+            row = cur.fetchone()
         conn.commit()
     except Exception:
         conn.rollback()
@@ -345,9 +352,9 @@ async def _handle_getdb(message):
     size_mb = size_bytes / 1_000_000
     size_text = f"{size_mb:.3f} MB" if size_mb < 1 else f"{size_mb:.2f} MB"
     caption = (
-        "🗄 BOTIK — последний сохранённый backup Neon\\n"
-        f"🕐 {created_at.strftime('%Y-%m-%d %H:%M:%S %Z') if hasattr(created_at, 'strftime') else created_at}\\n"
-        f"📦 {size_text}\\n"
+        "🗄 BOTIK — последний сохранённый backup Neon\n"
+        f"🕐 {created_at.strftime('%Y-%m-%d %H:%M:%S %Z') if hasattr(created_at, 'strftime') else created_at}\n"
+        f"📦 {size_text}\n"
         "🔒 Только для ADMIN_ID"
     )
 
@@ -362,7 +369,6 @@ async def _handle_getdb(message):
         await bot.session.close()
 
     return True
-
 
 @_router.message()
 async def _all_messages(message):
