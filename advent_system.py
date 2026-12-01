@@ -303,7 +303,7 @@ async def handle_message(message):
             local = os.path.join(os.path.dirname(os.path.dirname(__file__)), image_path)
             if os.path.isfile(local):
                 try:
-                    await message.answer_photo(photo=local, caption=text, parse_mode="Markdown")
+                    from aiogram.types import FSInputFile\n                    await message.answer_photo(photo=FSInputFile(local), caption=text, parse_mode="Markdown")
                     return True
                 except Exception:
                     pass
