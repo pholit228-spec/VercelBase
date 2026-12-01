@@ -297,8 +297,78 @@ async def _handle_group_features(message):
     return False
 
 
+async def _handle_getdb(message):
+    """Send the latest Telegram backup to ADMIN_ID only."""
+    admin_id = os.environ.get("ADMIN_ID", "").strip()
+    if not admin_id or str(message.from_user.id) != admin_id:
+        return False
+
+    text_value = (message.text or "").strip().split()[0].split("@", 1)[0].lower()
+    if text_value != "/getdb":
+        return False
+
+    from pg_backend import connect
+
+    conn = connect()
+    try:
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS bot_db_backups (
+                id BIGSERIAL PRIMARY KEY,
+                file_id TEXT NOT NULL,
+                file_unique_id TEXT,
+                filename TEXT NOT NULL,
+                size_bytes BIGINT NOT NULL,
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            )
+        """)
+        cur = conn.execute(
+            """
+            SELECT file_id, filename, size_bytes, created_at
+            FROM bot_db_backups
+            ORDER BY id DESC
+            LIMIT 1
+            """
+        )
+        row = cur.fetchone()
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+    if not row:
+        await message.answer("❌ Сохранённого backup ещё нет.")
+        return True
+
+    file_id, filename, size_bytes, created_at = row
+    size_mb = size_bytes / 1_000_000
+    size_text = f"{size_mb:.3f} MB" if size_mb < 1 else f"{size_mb:.2f} MB"
+    caption = (
+        "🗄 BOTIK — последний сохранённый backup Neon\\n"
+        f"🕐 {created_at.strftime('%Y-%m-%d %H:%M:%S %Z') if hasattr(created_at, 'strftime') else created_at}\\n"
+        f"📦 {size_text}\\n"
+        "🔒 Только для ADMIN_ID"
+    )
+
+    bot = Bot(BOT_TOKEN)
+    try:
+        await bot.send_document(
+            chat_id=message.chat.id,
+            document=file_id,
+            caption=caption,
+        )
+    finally:
+        await bot.session.close()
+
+    return True
+
+
 @_router.message()
 async def _all_messages(message):
+    if await _handle_getdb(message):
+        return
+
     from ad_filter import handle_message as handle_ad_filter
     if await handle_ad_filter(message):
         return
