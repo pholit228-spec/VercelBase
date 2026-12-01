@@ -256,7 +256,7 @@ async def handle_message(message):
         # later than someone who started on Dec 1.
         if last_claim is not None:
             elapsed = now - last_claim
-            if elapsed > timedelta(hours=48):
+            if elapsed > timedelta(hours=24):
                 conn.execute(
                     "INSERT INTO advent_progress(user_id, claimed_day, last_claim_at, locked) "
                     "VALUES(?, ?, ?, 1) "
