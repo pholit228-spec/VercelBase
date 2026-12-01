@@ -79,40 +79,42 @@ def _remember_backup(message_result, path: str, size_bytes: int):
     if not file_id:
         raise RuntimeError("Telegram response did not contain document.file_id")
 
-    conn = connect()
+    import psycopg
+
+    database_url = (
+        os.environ.get("DATABASE_URL")
+        or os.environ.get("POSTGRES_URL")
+        or os.environ.get("POSTGRES_PRISMA_URL")
+    )
+    if not database_url:
+        raise RuntimeError("DATABASE_URL is missing")
+
+    conn = psycopg.connect(database_url, connect_timeout=10)
     try:
-        conn.execute(
-            """
-            CREATE TABLE IF NOT EXISTS bot_db_backups (
-                id BIGSERIAL PRIMARY KEY,
-                file_id TEXT NOT NULL,
-                file_unique_id TEXT,
-                filename TEXT NOT NULL,
-                size_bytes BIGINT NOT NULL,
-                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-            )
-            """
-        )
-        conn.execute(
-            """
-            INSERT INTO bot_db_backups
-                (file_id, file_unique_id, filename, size_bytes)
-            VALUES (?, ?, ?, ?)
-            """,
-            (
+        with conn.cursor() as cur:
+            cur.execute("""
+                CREATE TABLE IF NOT EXISTS bot_db_backups (
+                    id BIGSERIAL PRIMARY KEY,
+                    file_id TEXT NOT NULL,
+                    file_unique_id TEXT,
+                    filename TEXT NOT NULL,
+                    size_bytes BIGINT NOT NULL,
+                    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+                )
+            """)
+            cur.execute("""
+                INSERT INTO bot_db_backups
+                    (file_id, file_unique_id, filename, size_bytes)
+                VALUES (%s, %s, %s, %s)
+            """, (
                 file_id,
                 document.get("file_unique_id"),
                 os.path.basename(path),
                 size_bytes,
-            ),
-        )
+            ))
         conn.commit()
-    except Exception:
-        conn.rollback()
-        raise
     finally:
         conn.close()
-
 
 def _logical_snapshot(output_path: str):
     import psycopg
