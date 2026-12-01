@@ -625,7 +625,12 @@ async def cron_cleanup_bot_messages():
 
 @app.route("/cron/db-backup", methods=["GET", "POST"])
 def cron_db_backup():
-    """Run the hourly Neon backup when invoked by Vercel Cron."""
+    """Run the single authoritative hourly Neon backup."""
+    # Only the designated backup project may execute this job. Both Vercel
+    # projects share this repository, so the switch is project-local.
+    if os.environ.get("BACKUP_ENABLED", "").strip().lower() != "true":
+        return {"ok": True, "disabled": True}, 200
+
     expected = os.environ.get("CRON_SECRET", "").strip()
     authorization = request.headers.get("Authorization", "")
     if not expected or authorization != f"Bearer {expected}":
