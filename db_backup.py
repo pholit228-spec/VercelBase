@@ -18,6 +18,8 @@ from pathlib import Path
 from uuid import UUID
 from urllib import request
 
+from pg_backend import connect
+
 
 def _json_default(value):
     if isinstance(value, (datetime, date, time)):
@@ -64,8 +66,52 @@ def _telegram_send_document(token: str, admin_id: str, path: str, caption: str):
     )
     with request.urlopen(req, timeout=30) as response:
         payload = json.loads(response.read().decode("utf-8"))
+
     if not payload.get("ok"):
         raise RuntimeError(f"Telegram sendDocument failed: {payload}")
+
+    return payload["result"]
+
+
+def _remember_backup(message_result, path: str, size_bytes: int):
+    document = message_result.get("document") or {}
+    file_id = document.get("file_id")
+    if not file_id:
+        raise RuntimeError("Telegram response did not contain document.file_id")
+
+    conn = connect()
+    try:
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS bot_db_backups (
+                id BIGSERIAL PRIMARY KEY,
+                file_id TEXT NOT NULL,
+                file_unique_id TEXT,
+                filename TEXT NOT NULL,
+                size_bytes BIGINT NOT NULL,
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            )
+            """
+        )
+        conn.execute(
+            """
+            INSERT INTO bot_db_backups
+                (file_id, file_unique_id, filename, size_bytes)
+            VALUES (?, ?, ?, ?)
+            """,
+            (
+                file_id,
+                document.get("file_unique_id"),
+                os.path.basename(path),
+                size_bytes,
+            ),
+        )
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
 
 
 def _logical_snapshot(output_path: str):
@@ -188,8 +234,6 @@ def run_hourly_backup():
     path = create_backup()
     try:
         size_bytes = os.path.getsize(path)
-
-        # Decimal units: 1 MB = 1,000,000 bytes.
         size_mb = size_bytes / 1_000_000
 
         if size_mb > 45:
@@ -209,7 +253,9 @@ def run_hourly_backup():
             "🔒 Backup только для ADMIN_ID"
         )
 
-        _telegram_send_document(token, admin_id, path, caption)
+        result = _telegram_send_document(token, admin_id, path, caption)
+        _remember_backup(result, path, size_bytes)
+
         return {
             "file": os.path.basename(path),
             "size_mb": round(size_mb, 3),
