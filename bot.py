@@ -1618,6 +1618,7 @@ SLIME_ENGLISH_NAMES = {
     "dervish_slime": "Dervish Slime", "tabby_slime": "Tabby Slime",
     "boom_slime": "Boom Slime", "tangle_slime": "Tangle Slime",
     "hunter_slime": "Hunter Slime",
+    "quicksilver_slime": "Quicksilver Slime",
     "shimmer_slime": "Shimmer Slime",
     "gazyava_slime": "Gazyava Slime",
     "santa_slime": "Santa Slime",
