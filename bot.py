@@ -90,171 +90,178 @@ bot = telebot.TeleBot(BOT_TOKEN, threaded=False)
 BASE_JSON_STR = r"""{
   "def_slime": {
     "Name": "🩷 Розовый слайм",
-    "Dir":  "Самый обычный слайм!",
-    "img":  "/assets/розовый.png",
-    "prc":  75,
-    "rar":  "⚪️ Начальный"
+    "Dir": "Самый обычный слайм!",
+    "img": "/assets/розовый.png",
+    "prc": 75,
+    "rar": "⚪️ Начальный"
   },
   "blue_slime": {
     "Name": "⛰️ Скалистый слайм",
-    "Dir":  "Слайм прямиком из карьера Индиго!",
-    "img":  "/assets/скалистый.png",
-    "prc":  65,
-    "rar":  "🔵 Сверх-редкий"
+    "Dir": "Слайм прямиком из карьера Индиго!",
+    "img": "/assets/скалистый.png",
+    "prc": 65,
+    "rar": "🔵 Сверх-редкий"
   },
   "gold_slime": {
     "Name": "✨ Золотой слайм",
-    "Dir":  "Легенда среди слаймов.",
-    "img":  "/assets/золотой.png",
-    "prc":  5,
-    "rar":  "🟡 Легендарный"
+    "Dir": "Легенда среди слаймов.",
+    "img": "/assets/золотой.png",
+    "prc": 5,
+    "rar": "🟡 Легендарный"
   },
   "tarr_slime": {
     "Name": "💀 Варр-слайм",
-    "Dir":  "Остерегайся его!",
-    "img":  "/assets/варр.png",
-    "prc":  10,
-    "rar":  "⚠️ Смертоносный!"
+    "Dir": "Остерегайся его!",
+    "img": "/assets/варр.png",
+    "prc": 10,
+    "rar": "⚠️ Смертоносный!"
   },
   "vunok_slime": {
     "Name": "🌺 Вьюнок-слайм",
-    "Dir":  "Слайм, похожий на цветок!",
-    "img":  "/assets/вьюнок.png",
-    "prc":  15,
-    "rar":  "🟣 Эпический"
+    "Dir": "Слайм, похожий на цветок!",
+    "img": "/assets/вьюнок.png",
+    "prc": 15,
+    "rar": "🟣 Эпический"
   },
   "glitch_slime": {
     "Name": "🎭 Глитч-слайм",
-    "Dir":  "Этот слайм видимо стал багом...",
-    "img":  "/assets/глючный.png",
-    "prc":  60,
-    "rar":  "🔵 Сверх-редкий"
+    "Dir": "Этот слайм видимо стал багом...",
+    "img": "/assets/глючный.png",
+    "prc": 60,
+    "rar": "🔵 Сверх-редкий"
   },
   "boom_slime": {
     "Name": "💥 Бабах-слайм",
-    "Dir":  "Любит устраивать фейерверки!",
-    "img":  "/assets/бабах.png",
-    "prc":  25,
-    "rar":  "🟠 Редкий"
+    "Dir": "Любит устраивать фейерверки!",
+    "img": "/assets/бабах.png",
+    "prc": 25,
+    "rar": "🟠 Редкий"
   },
   "dervish_slime": {
     "Name": "🌪️ Дервиш-слайм",
-    "Dir":  "Крутится так быстро, что создаёт вихри.",
-    "img":  "/assets/дервиш.png",
-    "prc":  20,
-    "rar":  "🟣 Эпический"
+    "Dir": "Крутится так быстро, что создаёт вихри.",
+    "img": "/assets/дервиш.png",
+    "prc": 20,
+    "rar": "🟣 Эпический"
   },
   "quantum_slime": {
     "Name": "🌀 Квантовый слайм",
-    "Dir":  "Существует сразу в нескольких местах.",
-    "img":  "/assets/квантовый.png",
-    "prc":  12,
-    "rar":  "🟣 Эпический"
+    "Dir": "Существует сразу в нескольких местах.",
+    "img": "/assets/квантовый.png",
+    "prc": 12,
+    "rar": "🟣 Эпический"
   },
   "crystal_slime": {
     "Name": "💎 Кристальный слайм",
-    "Dir":  "Твёрдый, как камень, но всё ещё милый.",
-    "img":  "/assets/кристальный.png",
-    "prc":  18,
-    "rar":  "🔵 Сверх-редкий"
+    "Dir": "Твёрдый, как камень, но всё ещё милый.",
+    "img": "/assets/кристальный.png",
+    "prc": 18,
+    "rar": "🔵 Сверх-редкий"
   },
   "puddle_slime": {
     "Name": "💧 Лужа-слайм",
-    "Dir":  "Не выносит суши. Держи его в воде!",
-    "img":  "/assets/лужа.png",
-    "prc":  55,
-    "rar":  "⚪️ Начальный"
+    "Dir": "Не выносит суши. Держи его в воде!",
+    "img": "/assets/лужа.png",
+    "prc": 55,
+    "rar": "⚪️ Начальный"
   },
   "honey_slime": {
     "Name": "🍯 Медовый слайм",
-    "Dir":  "Сладкий и липкий. Очень липкий.",
-    "img":  "/assets/медовый.png",
-    "prc":  40,
-    "rar":  "🟠 Редкий"
+    "Dir": "Сладкий и липкий. Очень липкий.",
+    "img": "/assets/медовый.png",
+    "prc": 40,
+    "rar": "🟠 Редкий"
   },
   "phosphor_slime": {
     "Name": "🌙 Фосфорный слайм",
-    "Dir":  "Светится в темноте. Не любит солнце.",
-    "img":  "/assets/фосфорный.png",
-    "prc":  35,
-    "rar":  "🟠 Редкий"
+    "Dir": "Светится в темноте. Не любит солнце.",
+    "img": "/assets/фосфорный.png",
+    "prc": 35,
+    "rar": "🟠 Редкий"
   },
   "lucky_slime": {
     "Name": "🍀 Удачный слайм",
-    "Dir":  "Приносит удачу... иногда.",
-    "img":  "/assets/удачный.png",
-    "prc":  8,
-    "rar":  "🟡 Легендарный"
+    "Dir": "Приносит удачу... иногда.",
+    "img": "/assets/удачный.png",
+    "prc": 8,
+    "rar": "🟡 Легендарный"
   },
   "tabby_slime": {
     "Name": "🐱 Мяуровый слайм",
-    "Dir":  "Мурлычет и любит играть с игрушками.",
-    "img":  "/assets/мяуровый.png",
-    "prc":  45,
-    "rar":  "🟠 Редкий"
+    "Dir": "Мурлычет и любит играть с игрушками.",
+    "img": "/assets/мяуровый.png",
+    "prc": 45,
+    "rar": "🟠 Редкий"
   },
   "hunter_slime": {
     "Name": "🏹 Охотник-слайм",
-    "Dir":  "Охотится на других слаймов. Будь осторожен!",
-    "img":  "/assets/охотник.png",
-    "prc":  22,
-    "rar":  "🟣 Эпический"
+    "Dir": "Охотится на других слаймов. Будь осторожен!",
+    "img": "/assets/охотник.png",
+    "prc": 22,
+    "rar": "🟣 Эпический"
   },
   "rad_slime": {
     "Name": "☢️ Радиоактивный слайм",
-    "Dir":  "Излучает опасную энергию. Держись подальше!",
-    "img":  "/assets/радиоактивный.png",
-    "prc":  30,
-    "rar":  "🔵 Сверх-редкий"
+    "Dir": "Излучает опасную энергию. Держись подальше!",
+    "img": "/assets/радиоактивный.png",
+    "prc": 30,
+    "rar": "🔵 Сверх-редкий"
   },
   "mosaic_slime": {
     "Name": "🧩 Мозаичный слайм",
-    "Dir":  "Собран из разноцветных кусочков.",
-    "img":  "/assets/мозаичный.png",
-    "prc":  15,
-    "rar":  "🟣 Эпический"
+    "Dir": "Собран из разноцветных кусочков.",
+    "img": "/assets/мозаичный.png",
+    "prc": 15,
+    "rar": "🟣 Эпический"
   },
   "tangle_slime": {
     "Name": "🌿 Тусовщик-слайм",
-    "Dir":  "Любит вечеринки и громкую музыку.",
-    "img":  "/assets/тусовщик.png",
-    "prc":  28,
-    "rar":  "🟠 Редкий"
+    "Dir": "Любит вечеринки и громкую музыку.",
+    "img": "/assets/тусовщик.png",
+    "prc": 28,
+    "rar": "🟠 Редкий"
   },
   "saber_slime": {
     "Name": "🦷 Саблезубый слайм",
-    "Dir":  "Острые клыки и крутой характер.",
-    "img":  "/assets/саблезубый.png",
-    "prc":  14,
-    "rar":  "🟣 Эпический"
+    "Dir": "Острые клыки и крутой характер.",
+    "img": "/assets/саблезубый.png",
+    "prc": 14,
+    "rar": "🟣 Эпический"
   },
   "fire_slime": {
     "Name": "🔥 Огненный слайм",
-    "Dir":  "Горячий на ощупь. Не подходи близко!",
-    "img":  "/assets/огненный.png",
-    "prc":  18,
-    "rar":  "🔵 Сверх-редкий"
+    "Dir": "Горячий на ощупь. Не подходи близко!",
+    "img": "/assets/огненный.png",
+    "prc": 18,
+    "rar": "🔵 Сверх-редкий"
   },
   "quicksilver_slime": {
     "Name": "⚡ Ртутный слайм",
-    "Dir":  "Самый быстрый слайм во всём ранчо.",
-    "img":  "/assets/ртутный.png",
-    "prc":  10,
-    "rar":  "🟡 Легендарный"
+    "Dir": "Самый быстрый слайм во всём ранчо.",
+    "img": "/assets/ртутный.png",
+    "prc": 10,
+    "rar": "🟡 Легендарный"
   },
   "shimmer_slime": {
     "Name": "✨ Мерцающий слайм",
-    "Dir":  "Переливается всеми цветами радуги.",
-    "img":  "/assets/мерцающий.png",
-    "prc":  7,
-    "rar":  "🟡 Легендарный"
+    "Dir": "Переливается всеми цветами радуги.",
+    "img": "/assets/мерцающий.png",
+    "prc": 7,
+    "rar": "🟡 Легендарный"
   },
   "gazyava_slime": {
     "Name": "💨 Газява-слайм",
-    "Dir":  "Рофельный слайм с ограниченным сроком получения.",
-    "img":  "/pack/slimes/gazyava.png",
-    "prc":  1,
-    "rar":  "🩷 Лимитка"
+    "Dir": "Рофельный слайм с ограниченным сроком получения.",
+    "img": "/pack/slimes/gazyava.png",
+    "prc": 1,
+    "rar": "🩷 Лимитка"
+  },
+  "santa_slime": {
+    "Name": "🎅 Санта Слайм",
+    "Dir": "Лимитированный праздничный слайм, доступный только в декабрьском Адвенте.",
+    "img": "/pack/slimes/santa_slime.jpg",
+    "prc": 0,
+    "rar": "🩷 Лимитка"
   }
 }"""
 
@@ -502,6 +509,14 @@ FOOD_JSON_STR = r"""{
       "category": "chickadoo",
       "favorite_of": null,
       "edible_by_slimes": false
+    },
+    {
+      "id": "sugar_candy",
+      "name": "🍭 Сахарный леденец",
+      "category": "special",
+      "favorite_of": "Santa Slime",
+      "edible_by_slimes": true,
+      "notes": "Единственная еда Санта Слайма."
     }
   ]
 }"""
@@ -1163,7 +1178,9 @@ def get_food_price(food_item: dict, now: float | None = None) -> int:
     favorite = bool(food_item.get("favorite_of"))
     base = 120 if favorite else 55
     # Небольшой дополнительный коэффициент для особой еды.
-    if food_id in {"gilded_ginger", "kookadoba"}:
+    if food_id == "sugar_candy":
+        base = 650
+    elif food_id in {"gilded_ginger", "kookadoba"}:
         base = 180 if favorite else 85
     phase = (hour_slot + sum(ord(ch) for ch in food_id)) % 9
     multiplier = 0.80 + phase * 0.05
@@ -1600,6 +1617,7 @@ SLIME_ENGLISH_NAMES = {
     "hunter_slime": "Hunter Slime",
     "shimmer_slime": "Shimmer Slime",
     "gazyava_slime": "Gazyava Slime",
+    "santa_slime": "Santa Slime",
 }
 
 def load_food() -> list:
@@ -3028,6 +3046,7 @@ def eat_cmd(message):
             or (slime_key == "quicksilver_slime" and food_id == "electron")
             or (slime_key == "shimmer_slime" and food_id == "perezvon")
             or (slime_key == "gazyava_slime" and food_id == "kiriki")
+            or (slime_key == "santa_slime" and food_id == "sugar_candy")
         )
         if not special_ok and category not in allowed:
             bot.reply_to(
@@ -3056,6 +3075,9 @@ def eat_cmd(message):
             bot.reply_to(message, "✨ Мерцающий слайм ест только 🎼Перезвон\\.", parse_mode="MarkdownV2")
             return
     
+        if slime_key == "santa_slime" and food_id != "sugar_candy":
+            bot.reply_to(message, "🎅 Санта Слайм ест только 🍭 сахарный леденец\\.", parse_mode="MarkdownV2")
+            return
         if slime_key == "gazyava_slime" and food_id != "kiriki":
             bot.reply_to(message, "💨 Газява-слайм ест только Кирики\\.", parse_mode="MarkdownV2")
             return
