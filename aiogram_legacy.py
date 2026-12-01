@@ -44,6 +44,9 @@ types = _Types()
 class _MessageHandler:
     func: Callable[[Any], bool] | None = None
     commands: list[str] | None = None
+    regexp: str | None = None
+    content_types: list[str] | None = None
+    chat_types: list[str] | None = None
     handler: Callable[[Any], Any] | None = None
 
 
@@ -91,6 +94,9 @@ class TeleBot:
                 _MessageHandler(
                     func=kwargs.get("func"),
                     commands=list(commands) if commands else None,
+                    regexp=kwargs.get("regexp"),
+                    content_types=list(kwargs.get("content_types") or []) or None,
+                    chat_types=list(kwargs.get("chat_types") or []) or None,
                     handler=fn,
                 )
             )
@@ -124,6 +130,47 @@ class TeleBot:
     def _message_matches(self, entry, message):
         if entry.commands and not self._command_matches(message, entry.commands):
             return False
+
+        if entry.regexp:
+            try:
+                import re
+                text = getattr(message, "text", None) or getattr(message, "caption", None) or ""
+                if not re.search(entry.regexp, text):
+                    return False
+            except Exception:
+                print(
+                    f"[legacy] regexp filter crashed for {getattr(entry.handler, '__name__', repr(entry.handler))}",
+                    flush=True,
+                )
+                traceback.print_exc()
+                return False
+
+        if entry.content_types:
+            content_type = getattr(message, "content_type", None)
+            if content_type is None:
+                if getattr(message, "photo", None):
+                    content_type = "photo"
+                elif getattr(message, "video", None):
+                    content_type = "video"
+                elif getattr(message, "document", None):
+                    content_type = "document"
+                elif getattr(message, "audio", None):
+                    content_type = "audio"
+                elif getattr(message, "voice", None):
+                    content_type = "voice"
+                elif getattr(message, "sticker", None):
+                    content_type = "sticker"
+                else:
+                    content_type = "text" if getattr(message, "text", None) else "unknown"
+            if content_type not in entry.content_types:
+                return False
+
+        if entry.chat_types:
+            chat = getattr(message, "chat", None)
+            chat_type = getattr(chat, "type", None)
+            if chat_type not in entry.chat_types:
+                return False
+
         if entry.func is not None:
             try:
                 if not bool(entry.func(message)):
@@ -240,6 +287,46 @@ class TeleBot:
 
     def send_message(self, chat_id, text, **kwargs):
         return self._run(self._bot.send_message(chat_id=chat_id, text=text, **kwargs))
+
+    def send_document(self, chat_id, document, **kwargs):
+        return self._run(
+            self._bot.send_document(
+                chat_id=chat_id,
+                document=self._input_file(document, "document.bin"),
+                **kwargs,
+            )
+        )
+
+    def delete_message(self, chat_id, message_id, **kwargs):
+        return self._run(
+            self._bot.delete_message(chat_id=chat_id, message_id=message_id, **kwargs)
+        )
+
+    def edit_message_text(self, text, chat_id=None, message_id=None, **kwargs):
+        return self._run(
+            self._bot.edit_message_text(
+                text=text,
+                chat_id=chat_id,
+                message_id=message_id,
+                **kwargs,
+            )
+        )
+
+    def get_file(self, file_id, **kwargs):
+        return self._run(self._bot.get_file(file_id=file_id, **kwargs))
+
+    def download_file(self, file_path, destination, **kwargs):
+        async def _download():
+            if hasattr(destination, "write"):
+                await self._bot.download_file(file_path, destination=destination, **kwargs)
+                return destination
+            return await self._bot.download_file(file_path, destination=destination, **kwargs)
+        return self._run(_download())
+
+    def get_user_profile_photos(self, user_id, **kwargs):
+        return self._run(
+            self._bot.get_user_profile_photos(user_id=user_id, **kwargs)
+        )
 
     @staticmethod
     def _input_file(source, default_name="file.bin"):
