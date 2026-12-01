@@ -187,20 +187,32 @@ def run_hourly_backup():
 
     path = create_backup()
     try:
-        size_mb = os.path.getsize(path) / (1024 * 1024)
+        size_bytes = os.path.getsize(path)
+        size_mb = size_bytes / (1024 * 1024)
+
         if size_mb > 45:
             raise RuntimeError(
                 f"Backup is {size_mb:.1f} MB, too large for safe Telegram delivery"
             )
 
+        if size_bytes < 1024 * 1024:
+            size_text = f"{size_bytes / 1024:.2f} KB"
+        else:
+            size_text = f"{size_mb:.2f} MB"
+
         caption = (
-            "🗄 BOTIK — автоматический backup Neon\\n"
-            f"🕐 {datetime.utcnow().strftime('%Y-%m-%d %H:%M:%S')} UTC\\n"
-            f"📦 {size_mb:.2f} MB\\n"
+            "🗄 BOTIK — автоматический backup Neon\n"
+            f"🕐 {datetime.utcnow().strftime('%Y-%m-%d %H:%M:%S')} UTC\n"
+            f"📦 {size_text}\n"
             "🔒 Backup только для ADMIN_ID"
         )
+
         _telegram_send_document(token, admin_id, path, caption)
-        return {"file": os.path.basename(path), "size_mb": round(size_mb, 2)}
+        return {
+            "file": os.path.basename(path),
+            "size_mb": round(size_mb, 2),
+            "size_text": size_text,
+        }
     finally:
         try:
             os.remove(path)
