@@ -298,7 +298,8 @@ async def _handle_group_features(message):
 
 
 async def _handle_getdb(message):
-    """Send the latest saved backup to ADMIN_ID; create one if storage is empty."""
+    """Create and send a fresh backup from the real Neon DB using the same
+    mechanism as the hourly backup."""
     admin_id = os.environ.get("ADMIN_ID", "").strip()
     if not admin_id or str(message.from_user.id) != admin_id:
         return False
@@ -307,77 +308,17 @@ async def _handle_getdb(message):
     if text_value != "/getdb":
         return False
 
-    import psycopg
-
-    database_url = (
-        os.environ.get("DATABASE_URL")
-        or os.environ.get("POSTGRES_URL")
-        or os.environ.get("POSTGRES_PRISMA_URL")
-    )
-    if not database_url:
-        raise RuntimeError("DATABASE_URL is missing")
-
-    conn = psycopg.connect(database_url, connect_timeout=10)
-    try:
-        with conn.cursor() as cur:
-            cur.execute("""
-                CREATE TABLE IF NOT EXISTS bot_db_backups (
-                    id BIGSERIAL PRIMARY KEY,
-                    file_id TEXT NOT NULL,
-                    file_unique_id TEXT,
-                    filename TEXT NOT NULL,
-                    size_bytes BIGINT NOT NULL,
-                    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-                )
-            """)
-            cur.execute("""
-                SELECT file_id, filename, size_bytes, created_at
-                FROM bot_db_backups
-                ORDER BY id DESC
-                LIMIT 1
-            """)
-            row = cur.fetchone()
-        conn.commit()
-    except Exception:
-        conn.rollback()
-        raise
-    finally:
-        conn.close()
-
-    if row:
-        file_id, filename, size_bytes, created_at = row
-        size_mb = size_bytes / 1_000_000
-        size_text = f"{size_mb:.3f} MB" if size_mb < 1 else f"{size_mb:.2f} MB"
-        caption = (
-            "🗄 BOTIK — последний сохранённый backup Neon\n"
-            f"🕐 {created_at.strftime('%Y-%m-%d %H:%M:%S %Z') if hasattr(created_at, 'strftime') else created_at}\n"
-            f"📦 {size_text}\n"
-            "🔒 Только для ADMIN_ID"
-        )
-        bot = Bot(BOT_TOKEN)
-        try:
-            await bot.send_document(
-                chat_id=message.chat.id,
-                document=file_id,
-                caption=caption,
-            )
-        finally:
-            await bot.session.close()
-        return True
-
-    # If older backups were created before file_id persistence was installed,
-    # Telegram cannot be queried for the bot's old document history. Create
-    # and save a fresh backup instead of falsely reporting that none exists.
-    await message.answer("ℹ️ Старый backup не был сохранён для /getdb. Создаю актуальный backup…")
+    # /getdb always snapshots the current Neon DB. It never reuses an old
+    # Telegram file from bot_db_backups.
     try:
         from db_backup import run_hourly_backup
         result = run_hourly_backup()
         await message.answer(
-            "✅ Актуальный backup создан и отправлен. "
+            "✅ Актуальный backup реальной Neon БД создан и отправлен. "
             f"Размер: {result.get('size_text', result.get('size_mb', 0))}"
         )
     except Exception:
-        await message.answer("❌ Не удалось создать backup для /getdb.")
+        await message.answer("❌ Не удалось создать актуальный backup реальной Neon БД.")
         raise
 
     return True
