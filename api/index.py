@@ -387,6 +387,10 @@ async def _all_messages(message):
     if await _handle_getdb(message):
         return
 
+    from advent_system import handle_message as handle_advent
+    if await handle_advent(message):
+        return
+
     from ad_filter import handle_message as handle_ad_filter
     if await handle_ad_filter(message):
         return
