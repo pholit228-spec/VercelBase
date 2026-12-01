@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import io
 import os
+import traceback
 from dataclasses import dataclass
 from types import SimpleNamespace
 from typing import Any, Callable
@@ -128,14 +129,46 @@ class TeleBot:
                 if not bool(entry.func(message)):
                     return False
             except Exception:
+                print(
+                    f"[legacy] handler filter crashed for {getattr(entry.handler, '__name__', repr(entry.handler))}",
+                    flush=True,
+                )
+                traceback.print_exc()
                 return False
         return True
 
     async def dispatch_message(self, message) -> None:
+        text = (getattr(message, "text", None) or "").strip()
+        command = text.split()[0].split("@", 1)[0].lower() if text.startswith("/") else ""
+        matched = 0
+
         for entry in self._message_handlers:
             if self._message_matches(entry, message):
-                await asyncio.to_thread(entry.handler, message)
+                matched += 1
+                name = getattr(entry.handler, "__name__", repr(entry.handler))
+                print(
+                    f"[legacy] dispatch command={command or '<text>'} handler={name} "
+                    f"commands={entry.commands}",
+                    flush=True,
+                )
+                try:
+                    await asyncio.to_thread(entry.handler, message)
+                except Exception:
+                    print(
+                        f"[legacy] HANDLER ERROR command={command or '<text>'} handler={name}",
+                        flush=True,
+                    )
+                    traceback.print_exc()
+                    # Do not let one legacy handler failure kill the whole
+                    # webhook. This also exposes the real exception in Vercel.
+                    continue
                 return
+
+        print(
+            f"[legacy] NO HANDLER command={command or '<text>'} "
+            f"registered={len(self._message_handlers)} matched={matched}",
+            flush=True,
+        )
 
     async def dispatch_callback(self, call) -> None:
         for entry in self._callback_handlers:
@@ -144,12 +177,26 @@ class TeleBot:
             except Exception:
                 matched = False
             if matched:
-                await asyncio.to_thread(entry.handler, call)
+                try:
+                    await asyncio.to_thread(entry.handler, call)
+                except Exception:
+                    print(
+                        f"[legacy] CALLBACK HANDLER ERROR handler={getattr(entry.handler, '__name__', repr(entry.handler))}",
+                        flush=True,
+                    )
+                    traceback.print_exc()
                 return
 
     async def dispatch_chat_member(self, update) -> None:
         for entry in self._chat_member_handlers:
-            await asyncio.to_thread(entry.handler, update)
+            try:
+                await asyncio.to_thread(entry.handler, update)
+            except Exception:
+                print(
+                    f"[legacy] CHAT MEMBER HANDLER ERROR handler={getattr(entry.handler, '__name__', repr(entry.handler))}",
+                    flush=True,
+                )
+                traceback.print_exc()
 
     def process_new_updates(self, updates):
         # Kept only for compatibility with any legacy startup code.
@@ -177,9 +224,6 @@ class TeleBot:
                     **kwargs,
                 )
             except TelegramBadRequest as exc:
-                # A reply target may no longer be available in a group.
-                # Retry as a normal message so one failed reply cannot abort
-                # the whole webhook and make the bot appear completely silent.
                 if "message to be replied not found" not in str(exc).lower():
                     raise
                 print(
