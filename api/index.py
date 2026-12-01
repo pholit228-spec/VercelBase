@@ -298,7 +298,7 @@ async def _handle_group_features(message):
 
 
 async def _handle_getdb(message):
-    """Send the latest Telegram backup to ADMIN_ID only."""
+    """Send the latest saved backup to ADMIN_ID; create one if storage is empty."""
     admin_id = os.environ.get("ADMIN_ID", "").strip()
     if not admin_id or str(message.from_user.id) != admin_id:
         return False
@@ -344,29 +344,41 @@ async def _handle_getdb(message):
     finally:
         conn.close()
 
-    if not row:
-        await message.answer("❌ Сохранённого backup ещё нет.")
+    if row:
+        file_id, filename, size_bytes, created_at = row
+        size_mb = size_bytes / 1_000_000
+        size_text = f"{size_mb:.3f} MB" if size_mb < 1 else f"{size_mb:.2f} MB"
+        caption = (
+            "🗄 BOTIK — последний сохранённый backup Neon\n"
+            f"🕐 {created_at.strftime('%Y-%m-%d %H:%M:%S %Z') if hasattr(created_at, 'strftime') else created_at}\n"
+            f"📦 {size_text}\n"
+            "🔒 Только для ADMIN_ID"
+        )
+        bot = Bot(BOT_TOKEN)
+        try:
+            await bot.send_document(
+                chat_id=message.chat.id,
+                document=file_id,
+                caption=caption,
+            )
+        finally:
+            await bot.session.close()
         return True
 
-    file_id, filename, size_bytes, created_at = row
-    size_mb = size_bytes / 1_000_000
-    size_text = f"{size_mb:.3f} MB" if size_mb < 1 else f"{size_mb:.2f} MB"
-    caption = (
-        "🗄 BOTIK — последний сохранённый backup Neon\n"
-        f"🕐 {created_at.strftime('%Y-%m-%d %H:%M:%S %Z') if hasattr(created_at, 'strftime') else created_at}\n"
-        f"📦 {size_text}\n"
-        "🔒 Только для ADMIN_ID"
-    )
-
-    bot = Bot(BOT_TOKEN)
+    # If older backups were created before file_id persistence was installed,
+    # Telegram cannot be queried for the bot's old document history. Create
+    # and save a fresh backup instead of falsely reporting that none exists.
+    await message.answer("ℹ️ Старый backup не был сохранён для /getdb. Создаю актуальный backup…")
     try:
-        await bot.send_document(
-            chat_id=message.chat.id,
-            document=file_id,
-            caption=caption,
+        from db_backup import run_hourly_backup
+        result = run_hourly_backup()
+        await message.answer(
+            "✅ Актуальный backup создан и отправлен. "
+            f"Размер: {result.get('size_text', result.get('size_mb', 0))}"
         )
-    finally:
-        await bot.session.close()
+    except Exception:
+        await message.answer("❌ Не удалось создать backup для /getdb.")
+        raise
 
     return True
 
