@@ -1184,7 +1184,10 @@ def get_food_price(food_item: dict, now: float | None = None) -> int:
         base = 180 if favorite else 85
     phase = (hour_slot + sum(ord(ch) for ch in food_id)) % 9
     multiplier = 0.80 + phase * 0.05
-    return max(1, round(base * multiplier))
+    price = round(base * multiplier)
+    if food_id == "sugar_candy":
+        return max(650, price)
+    return max(1, price)
 
 
 def get_food_quantity(user_id: int, food_id: str) -> int:
@@ -1280,7 +1283,7 @@ def get_plort_price(slime_key: str, now: float | None = None) -> tuple[int, int]
         # Небольшое почасовое колебание, но жёсткий потолок 350💵.
         rng = random.Random(f"plort:v2:{hour_slot}:{slime_key}")
         delta_pct = rng.randint(-20, 20)
-        price = max(1, min(PLORT_MAX_PRICE, round(base_price * (1 + delta_pct / 100.0))))
+        price = max(250 if slime_key == "santa_slime" else 1, min(PLORT_MAX_PRICE, round(base_price * (1 + delta_pct / 100.0))))
         conn.execute(
             "INSERT OR IGNORE INTO plort_market(hour_slot, slime_key, price, delta_pct) VALUES(?, ?, ?, ?)",
             (hour_slot, slime_key, price, delta_pct),
