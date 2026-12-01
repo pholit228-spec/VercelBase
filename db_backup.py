@@ -36,24 +36,24 @@ def _telegram_send_document(token: str, admin_id: str, path: str, caption: str):
     body = io.BytesIO()
 
     def field(name, value):
-        body.write(f"--{boundary}\\r\\n".encode())
-        body.write(f'Content-Disposition: form-data; name="{name}"\\r\\n\\r\\n'.encode())
+        body.write(f"--{boundary}\r\n".encode())
+        body.write(f'Content-Disposition: form-data; name="{name}"\r\n\r\n'.encode())
         body.write(str(value).encode())
-        body.write(b"\\r\\n")
+        body.write(b"\r\n")
 
     field("chat_id", admin_id)
     field("caption", caption)
 
     filename = os.path.basename(path)
-    body.write(f"--{boundary}\\r\\n".encode())
+    body.write(f"--{boundary}\r\n".encode())
     body.write(
-        f'Content-Disposition: form-data; name="document"; filename="{filename}"\\r\\n'.encode()
+        f'Content-Disposition: form-data; name="document"; filename="{filename}"\r\n'.encode()
     )
-    body.write(b"Content-Type: application/octet-stream\\r\\n\\r\\n")
+    body.write(b"Content-Type: application/octet-stream\r\n\r\n")
     with open(path, "rb") as fh:
         shutil.copyfileobj(fh, body)
-    body.write(b"\\r\\n")
-    body.write(f"--{boundary}--\\r\\n".encode())
+    body.write(b"\r\n")
+    body.write(f"--{boundary}--\r\n".encode())
 
     url = f"https://api.telegram.org/bot{token}/sendDocument"
     req = request.Request(
