@@ -195,8 +195,10 @@ async def handle_message(message):
     user_id = int(message.from_user.id)
     now = _now()
 
-    if now.year != 2026 or now.month != 12 or now.day > 31:
-        await message.answer("🎄 Декабрьский Адвент уже завершён.")
+    # New players may start on Dec 1, 2, or 3. After starting,
+    # each next reward is personal and unlocks 24 hours later.
+    if now < datetime(2026, 12, 1, tzinfo=TZ):
+        await message.answer("🎄 Декабрьский Адвент ещё не начался.")
         return True
 
     conn = connect()
@@ -216,6 +218,14 @@ async def handle_message(message):
             await message.answer(
                 "🔒 Адвент для тебя завершён досрочно.\n\n"
                 "Ты пропустил хотя бы один день, поэтому следующие подарки больше недоступны."
+            )
+            return True
+
+        # A new user may start only during Dec 1-3.
+        if row is None and now.year == 2026 and now.month == 12 and now.day > 3:
+            await message.answer(
+                "⏰ Начать Адвент можно было только с 1 по 3 декабря.\n\n"
+                "Если ты начал раньше — продолжай свою серию."
             )
             return True
 
@@ -240,8 +250,13 @@ async def handle_message(message):
                 return True
 
         expected_day = claimed_day + 1
-        if expected_day != now.day:
-            if now.day > expected_day:
+
+        # The schedule is personal: every gift unlocks 24 hours after the
+        # previous claim. A user starting on Dec 2 or Dec 3 therefore finishes
+        # later than someone who started on Dec 1.
+        if last_claim is not None:
+            elapsed = now - last_claim
+            if elapsed > timedelta(hours=48):
                 conn.execute(
                     "INSERT INTO advent_progress(user_id, claimed_day, last_claim_at, locked) "
                     "VALUES(?, ?, ?, 1) "
@@ -254,6 +269,10 @@ async def handle_message(message):
                     "🔒 Серия Адвента прервана. Остальные подарки получить уже нельзя."
                 )
                 return True
+
+        if expected_day > 31:
+            await message.answer("🎄 Ты уже прошёл весь Адвент!")
+            return True
 
         reward = REWARDS[expected_day]
         _grant(conn, user_id, reward[2], reward[3])
@@ -270,7 +289,7 @@ async def handle_message(message):
         reward_text = _format_reward(reward[2], reward[3], reward[1])
         if expected_day == 31:
             text = (
-                "🎄 **АДВЕНТ — ДЕНЬ 31/31** 🎄\n\n"
+                "🎄 **АДВЕНТ — ФИНАЛ 31/31** 🎄\n\n"
                 "🎅 **САНТА СЛАЙМ**\n\n"
                 "🏆 Ты прошёл весь декабрьский Адвент!\n"
                 "✨ Это лимитированный праздничный слайм.\n\n"
@@ -286,7 +305,7 @@ async def handle_message(message):
                 f"🎁 **{reward_text}**\n\n"
                 f"✨ Подарок: {reward[1]}\n"
                 f"⏳ Следующий подарок — {next_text}.\n\n"
-                f"🔥 Не пропусти день {expected_day + 1}: пропуск оборвёт серию!"
+                f"🔥 Не пропусти следующий подарок: пропуск оборвёт серию!"
             )
 
         # The image files are optional; once committed, these paths are used.
