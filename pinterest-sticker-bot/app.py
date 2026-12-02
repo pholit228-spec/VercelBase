@@ -345,6 +345,51 @@ def health():
     return "Pinterest Sticker Bot OK", 200
 
 
+def register_webhook() -> bool:
+    if not WEBHOOK_URL:
+        log.error("WEBHOOK_URL is not configured")
+        return False
+
+    webhook = f"{WEBHOOK_URL}/api/webhook"
+    try:
+        info = requests.get(
+            f"https://api.telegram.org/bot{BOT_TOKEN}/getWebhookInfo",
+            timeout=10,
+        ).json()
+        current = ((info.get("result") or {}).get("url") or "").rstrip("/")
+        if current == webhook.rstrip("/"):
+            log.info("Webhook already registered: %s", webhook)
+            return True
+
+        params = {"url": webhook}
+        if WEBHOOK_SECRET:
+            params["secret_token"] = WEBHOOK_SECRET
+
+        r = requests.post(
+            f"https://api.telegram.org/bot{BOT_TOKEN}/setWebhook",
+            json=params,
+            timeout=10,
+        )
+        payload = r.json()
+        log.info(
+            "setWebhook status=%s ok=%s description=%s webhook=%s",
+            r.status_code,
+            payload.get("ok"),
+            payload.get("description"),
+            webhook,
+        )
+        return bool(payload.get("ok"))
+    except Exception:
+        log.exception("webhook registration failed")
+        return False
+
+
+@app.get("/api/register-webhook")
+def register_webhook_endpoint():
+    ok = register_webhook()
+    return {"ok": ok}, 200 if ok else 500
+
+
 @app.post("/api/webhook")
 def webhook():
     if WEBHOOK_SECRET:
