@@ -586,7 +586,7 @@ def create_job(message):
             f"🎉 <b>Готово!</b>\\n\\n"
             f"📦 <b>{title}</b>\\n🖼 Стикеров: <b>{len(images)}</b>\\n"
             f"🔎 Тема: <b>{theme}</b>{extra}\\n\\n"
-            f"👉 <a href=\\"{url}\\">Открыть стикерпак</a>{diag}",
+            f'👉 <a href="{url}">Открыть стикерпак</a>{diag}',
             message.chat.id,
             progress.message_id,
             disable_web_page_preview=True,
