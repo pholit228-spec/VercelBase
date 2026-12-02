@@ -340,39 +340,8 @@ def unknown_handler(message):
     bot.reply_to(message, "🤔 Не знаю такой команды. Используй /help.")
 
 
-def register_webhook() -> bool:
-    if not WEBHOOK_URL:
-        log.error("WEBHOOK_URL is not configured")
-        return False
-
-    webhook = f"{WEBHOOK_URL}/api/webhook"
-    params = {"url": webhook}
-    if WEBHOOK_SECRET:
-        params["secret_token"] = WEBHOOK_SECRET
-
-    try:
-        r = requests.post(
-            f"https://api.telegram.org/bot{BOT_TOKEN}/setWebhook",
-            json=params,
-            timeout=10,
-        )
-        payload = r.json()
-        log.info(
-            "setWebhook status=%s ok=%s description=%s webhook=%s",
-            r.status_code,
-            payload.get("ok"),
-            payload.get("description"),
-            webhook,
-        )
-        return bool(payload.get("ok"))
-    except Exception:
-        log.exception("setWebhook failed")
-        return False
-
-
 @app.get("/")
 def health():
-    register_webhook()
     return "Pinterest Sticker Bot OK", 200
 
 
@@ -382,15 +351,20 @@ def webhook():
         supplied = request.headers.get("X-Telegram-Bot-Api-Secret-Token", "")
         if supplied != WEBHOOK_SECRET:
             log.warning("Webhook rejected: invalid secret token")
-        abort(403)
+            abort(403)
+
     try:
         raw = request.get_data(as_text=True)
         update = telebot.types.Update.de_json(raw)
         if not update:
             log.warning("Webhook received an empty/invalid Telegram update")
             return "", 200
+
         log.info("Telegram update received: update_id=%s", update.update_id)
-        executor.submit(bot.process_new_updates, [update])
+
+        # Do not hand the Telegram update to a background thread here.
+        # Vercel may freeze the serverless function immediately after return 200.
+        bot.process_new_updates([update])
         return "", 200
     except Exception:
         log.exception("webhook error")
@@ -399,5 +373,4 @@ def webhook():
 
 @app.get("/api/health")
 def api_health():
-    webhook_ok = register_webhook()
-    return {"ok": True, "service": "pinterest-sticker-bot", "webhook_registered": webhook_ok}, 200
+    return {"ok": True, "service": "pinterest-sticker-bot"}, 200
