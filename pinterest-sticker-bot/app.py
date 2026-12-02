@@ -104,44 +104,56 @@ def _extract_pins(payload: dict) -> List[dict]:
 
 
 def _extract_pins_from_html(html: str, query: str) -> List[dict]:
-    """Extract Pinterest pin image data from the public search HTML.
+    """Extract real Pinterest CDN image URLs from the public search HTML.
 
-    Pinterest often embeds the search result state in JSON inside the page,
-    even when its internal resource endpoints return 403.
+    Pinterest changes the exact HTML/JSON wrapper frequently, so do not depend
+    on one JSON shape. We accept only Pinterest image CDN URLs and normalize
+    escaped URLs before deduplicating them.
     """
-    results = []
+    results: List[dict] = []
     seen = set()
+    candidates = []
 
-    # Prefer Pinterest's embedded JSON. We intentionally only accept image
-    # URLs hosted by Pinterest/CDN domains.
-    patterns = [
-        r'"url"\\s*:\\s*"([^"]+)"',
-        r'"src"\\s*:\\s*"([^"]+)"',
-    ]
-    for pattern in patterns:
-        for raw in re.findall(pattern, html):
-            url = raw.replace("\\\\/", "/").replace("\\\\u0026", "&")
-            if not url.startswith(("https://i.pinimg.com/", "https://pinimg.com/")):
-                continue
-            if url in seen:
-                continue
-            seen.add(url)
-            results.append({"photo_url": url, "title": query})
-            if len(results) >= 120:
-                return results
+    # Direct CDN URLs are the most robust fallback across Pinterest page builds.
+    candidates.extend(re.findall(
+        r'https?:/{1,2}i\.pinimg\.com/[A-Za-z0-9_./%?=&-]+',
+        html,
+        flags=re.I,
+    ))
 
-    # Some page versions contain escaped image URLs with JSON unicode escapes.
-    for raw in re.findall(r'https?:\\/\\/i\\.pinimg\\.com\\/[^"\\\\ ]+', html):
-        url = raw.replace("\\\\/", "/").replace("\\\\u0026", "&")
+    # JSON-style image fields. \s is real regex whitespace here.
+    for pattern in (
+        r'"(?:url|src)"\s*:\s*"([^"]+)"',
+        r'\\?"(?:url|src)\\?"\s*:\s*\\?"([^"\\]+)',
+    ):
+        candidates.extend(re.findall(pattern, html, flags=re.I))
+
+    for raw in candidates:
+        url = raw
+        url = url.replace("\\/", "/").replace("\\u002F", "/")
+        url = url.replace("\\u0026", "&").replace("&amp;", "&")
+        url = url.replace("\\u003D", "=").replace("\\u003F", "?")
+        url = url.strip("'\"")
+
+        if not re.match(r'^https://i\.pinimg\.com/', url, re.I):
+            continue
+
+        url = url.split("?", 1)[0]
         if url in seen:
             continue
+
         seen.add(url)
         results.append({"photo_url": url, "title": query})
-        if len(results) >= 120:
+        if len(results) >= ASSET_COUNT:
             break
 
+    log.info(
+        "Pinterest HTML extractor: html_bytes=%d candidate_urls=%d images=%d",
+        len(html.encode("utf-8", errors="ignore")),
+        len(candidates),
+        len(results),
+    )
     return results
-
 
 def search_pinterest(query: str, limit: int = ASSET_COUNT) -> List[Dict]:
     query = query.strip()
