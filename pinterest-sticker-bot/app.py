@@ -195,6 +195,20 @@ def search_pinterest(query: str, limit: int = ASSET_COUNT) -> List[Dict]:
             timeout=REQUEST_TIMEOUT,
         )
         if page_response.ok:
+            # Reuse the Pinterest page session/cookies for the internal XHR search.
+            # Pinterest's bot protection expects these browser-specific headers.
+            csrftoken = page_response.cookies.get("csrftoken") or session.cookies.get("csrftoken")
+            if csrftoken:
+                headers["X-CSRFToken"] = csrftoken
+                headers["x-csrftoken"] = csrftoken
+
+            headers["X-Pinterest-PWS-Handler"] = "www/search/[1]/..."
+            headers["X-Pinterest-Source-Url"] = f"/search/pins/?q={encoded}"
+
+            app_version = re.search(r'"appVersion"\s*:\s*"([^"]+)"', page_response.text, flags=re.I)
+            if app_version:
+                headers["X-App-Version"] = app_version.group(1)
+
             html_pins = _extract_pins_from_html(page_response.text, query)
             for pin in html_pins[:limit]:
                 results.append({
@@ -204,12 +218,12 @@ def search_pinterest(query: str, limit: int = ASSET_COUNT) -> List[Dict]:
                     "title": query,
                 })
                 seen.add(pin["photo_url"])
-            log.info("Pinterest HTML search %r -> %d images", query, len(results))
+            log.info(
+                "Pinterest HTML search %r -> %d images; session=%s csrf=%s",
+                query, len(results), bool(session.cookies), bool(csrftoken),
+            )
         else:
             log.warning("Pinterest search page returned HTTP %s", page_response.status_code)
-    except Exception as e:
-        log.warning("Pinterest search page failed: %s", e)
-
     if len(results) >= limit:
         return results[:limit]
 
