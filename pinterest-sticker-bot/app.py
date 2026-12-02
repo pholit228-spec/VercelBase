@@ -558,13 +558,15 @@ def create_job(message):
         url = f"https://t.me/addstickers/{short_name}"
         extra = f"\nℹ️ Не обработано: {failed}" if failed else ""
         diag = ""
-        if len(pins) < limit:
-            if d.get("html_pin_links", 0) == 0 and d.get("html_image_urls", 0) == 0 and d.get("resource_new_images", 0) == 0:
+        if len(images) < limit:
+            if len(pins) < limit and d.get("html_pin_links", 0) == 0 and d.get("html_image_urls", 0) == 0 and d.get("resource_new_images", 0) == 0:
                 why = "Pinterest не отдал извлекаемые Pin-ссылки или URL картинок."
+            elif len(pins) >= limit and len(images) < limit:
+                why = "Pinterest нашёл достаточно картинок, но часть не скачалась или не прошла конвертацию."
             elif d.get("html_images_accepted", 0) + d.get("resource_new_images", 0) <= 1:
                 why = "Pinterest отдал только одну уникальную картинку; остальные результаты не были доступны или совпали."
             else:
-                why = "Часть результатов оказалась недоступна или повторялась."
+                why = "Часть результатов оказалась недоступна, повторялась или не прошла конвертацию."
             selected_lines = []
             for item in d.get("selected", [])[:3]:
                 path_part = urllib.parse.urlparse(item.get("url", "")).path.rsplit("/", 1)[-1]
@@ -572,7 +574,7 @@ def create_job(message):
                 selected_lines.append(f"• {item.get('source', 'Pinterest')}: <code>{label}</code>")
             diag = (
                 "\\n\\n<b>🔬 Почему получился такой результат</b>\\n"
-                f"Запрошено: <b>{limit}</b>; найдено: <b>{len(pins)}</b>\\n"
+                f"Запрошено: <b>{limit}</b>; найдено Pinterest: <b>{len(pins)}</b>; скачано в пак: <b>{len(images)}</b>; ошибок конвертации/скачивания: <b>{failed}</b>\\n"
                 f"HTTP поиска: <b>{d.get('page_http_status', 'нет данных')}</b>; HTML: <b>{d.get('page_bytes', 0)} байт</b>\\n"
                 f"Pin-ссылок: <b>{d.get('html_pin_links', 0)}</b>; URL картинок: <b>{d.get('html_image_urls', 0)}</b>\\n"
                 f"Принято из HTML: <b>{d.get('html_images_accepted', 0)}</b>; новых из API: <b>{d.get('resource_new_images', 0)}</b>\\n"
