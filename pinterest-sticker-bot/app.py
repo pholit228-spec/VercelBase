@@ -128,7 +128,26 @@ def search_pinterest(query: str, limit: int = ASSET_COUNT) -> List[Dict]:
         "Accept": "application/json, text/javascript, */*; q=0.01",
         "Accept-Language": "en-US,en;q=0.9",
         "Referer": f"https://www.pinterest.com/search/pins/?q={encoded}",
+        "Sec-Fetch-Dest": "empty",
+        "Sec-Fetch-Mode": "cors",
+        "Sec-Fetch-Site": "same-origin",
     }
+
+    # Pinterest can reject the resource endpoint when the session has no
+    # browser cookies. Bootstrap the session first, then retry the API.
+    try:
+        session.get(
+            f"https://www.pinterest.com/search/pins/?q={encoded}",
+            headers={
+                "User-Agent": headers["User-Agent"],
+                "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,*/*;q=0.8",
+                "Accept-Language": headers["Accept-Language"],
+                "Referer": "https://www.pinterest.com/",
+            },
+            timeout=REQUEST_TIMEOUT,
+        )
+    except Exception as e:
+        log.warning("Pinterest session bootstrap failed: %s", e)
 
     for page in range(1, 8):
         if len(results) >= limit:
@@ -151,7 +170,12 @@ def search_pinterest(query: str, limit: int = ASSET_COUNT) -> List[Dict]:
         payload = None
         for endpoint in endpoints:
             try:
-                r = session.get(endpoint, params=params, headers=headers, timeout=REQUEST_TIMEOUT)
+                r = session.get(
+                    endpoint,
+                    params=params,
+                    headers=headers,
+                    timeout=REQUEST_TIMEOUT,
+                )
                 if r.ok:
                     candidate = r.json()
                     if _extract_pins(candidate):
@@ -159,7 +183,13 @@ def search_pinterest(query: str, limit: int = ASSET_COUNT) -> List[Dict]:
                         break
                     log.warning("Pinterest endpoint returned no pins: %s", endpoint)
                 else:
-                    log.warning("Pinterest endpoint %s returned HTTP %s", endpoint, r.status_code)
+                    log.warning(
+                        "Pinterest endpoint %s returned HTTP %s",
+                        endpoint,
+                        r.status_code,
+                    )
+                    # A 403 from one resource endpoint should not abort the
+                    # whole search; try the alternate endpoint and HTML below.
             except Exception as e:
                 log.warning("Pinterest endpoint %s failed: %s", endpoint, e)
 
