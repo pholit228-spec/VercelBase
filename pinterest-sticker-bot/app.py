@@ -633,3 +633,7 @@ def webhook_status():
     except Exception as e:
         log.exception("webhook status failed")
         return {"ok": False, "error": type(e).__name__}, 500
+
+
+# Vercel Python entrypoint compatibility
+handler = app
