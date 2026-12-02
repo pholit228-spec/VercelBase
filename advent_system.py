@@ -158,8 +158,6 @@ def _grant(conn, user_id, kind, value):
         )
         return
     if kind in {"food_random", "plort_random"}:
-        # Deterministic enough for a gift: random choices are deliberately
-        # simple and do not affect game economy outside the claimed reward.
         import random
         if kind == "food_random":
             foods = ["carrot", "pogofruit", "cuberry", "mint_mango", "heart_beet"]
@@ -195,8 +193,6 @@ async def handle_message(message):
     user_id = int(message.from_user.id)
     now = _now()
 
-    # New players may start on Dec 1, 2, or 3. After starting,
-    # each next reward is personal and unlocks 24 hours later.
     if now < datetime(2026, 12, 1, tzinfo=TZ):
         await message.answer("🎄 Декабрьский Адвент ещё не начался.")
         return True
@@ -221,7 +217,6 @@ async def handle_message(message):
             )
             return True
 
-        # A new user may start only during Dec 1-3.
         if row is None and now.year == 2026 and now.month == 12 and now.day > 3:
             await message.answer(
                 "⏰ Начать Адвент можно было только с 1 по 3 декабря.\n\n"
@@ -236,6 +231,12 @@ async def handle_message(message):
             )
             return True
 
+        expected_day = claimed_day + 1
+
+        # Keep the 24h cooldown so a gift cannot be claimed twice on the same
+        # personal schedule. The deadline to claim the next gift is 72 hours
+        # after the previous claim, so normal delays/clock-boundary seconds do
+        # not instantly break the streak.
         if last_claim is not None:
             elapsed = now - last_claim
             if elapsed < timedelta(hours=24):
@@ -249,14 +250,7 @@ async def handle_message(message):
                 )
                 return True
 
-        expected_day = claimed_day + 1
-
-        # The schedule is personal: every gift unlocks 24 hours after the
-        # previous claim. A user starting on Dec 2 or Dec 3 therefore finishes
-        # later than someone who started on Dec 1.
-        if last_claim is not None:
-            elapsed = now - last_claim
-            if elapsed > timedelta(hours=24):
+            if elapsed > timedelta(hours=72):
                 conn.execute(
                     "INSERT INTO advent_progress(user_id, claimed_day, last_claim_at, locked) "
                     "VALUES(?, ?, ?, 1) "
@@ -299,7 +293,7 @@ async def handle_message(message):
                 "🎄 С Новым годом от BOTIK!"
             )
         else:
-            next_text = "завтра" if expected_day < 31 else "через 24 часа"
+            next_text = "через 24 часа"
             text = (
                 f"🎄 **АДВЕНТ — ДЕНЬ {expected_day}/31** 🎄\n\n"
                 f"🎁 **{reward_text}**\n\n"
@@ -308,7 +302,6 @@ async def handle_message(message):
                 f"🔥 Не пропусти следующий подарок: пропуск оборвёт серию!"
             )
 
-        # The image files are optional; once committed, these paths are used.
         image_path = {
             20: "advent_candy.jpg",
             31: "advent_santa.jpg",
@@ -316,9 +309,7 @@ async def handle_message(message):
         }.get(expected_day)
 
         if image_path:
-            import os
             local = os.path.join(os.path.dirname(__file__), image_path)
-            # api/ is one level below repo root.
             local = os.path.join(os.path.dirname(os.path.dirname(__file__)), image_path)
             if os.path.isfile(local):
                 try:
