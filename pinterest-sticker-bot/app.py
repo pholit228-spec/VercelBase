@@ -196,6 +196,7 @@ def _extract_pins_from_html(html: str, query: str) -> List[dict]:
     return results[:ASSET_COUNT]
 
 def search_pinterest(query: str, limit: int = ASSET_COUNT) -> List[Dict]:
+    global last_search_diagnostics
     query = query.strip()
     if not query:
         return []
@@ -352,7 +353,6 @@ def search_pinterest(query: str, limit: int = ASSET_COUNT) -> List[Dict]:
 
     diagnostics["final"] = len(results)
     diagnostics["stages"].append(f"final: {len(results)}")
-    global last_search_diagnostics
     last_search_diagnostics = diagnostics
     log.info("Pinterest search %r -> %d images; diagnostics=%s", query, len(results), diagnostics)
     return results[:limit]
