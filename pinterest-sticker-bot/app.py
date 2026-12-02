@@ -272,7 +272,15 @@ def search_pinterest(query: str, limit: int = ASSET_COUNT) -> List[Dict]:
             )
         else:
             log.warning("Pinterest search page returned HTTP %s", page_response.status_code)
+    except Exception as e:
+        diagnostics["page_error"] = str(e)[:300]
+        log.warning("Pinterest search page request failed: %s", e)
+
     if len(results) >= limit:
+        diagnostics["final"] = len(results)
+        diagnostics["stages"].append(f"final: {len(results)}")
+        last_search_diagnostics = diagnostics
+        log.info("Pinterest search %r -> %d images; diagnostics=%s", query, len(results), diagnostics)
         return results[:limit]
 
     # Keep the Pinterest resource API as a secondary Pinterest-only source.
