@@ -24,7 +24,7 @@ WEBHOOK_SECRET = os.environ.get("WEBHOOK_SECRET", "").strip()
 WEBHOOK_URL = os.environ.get("WEBHOOK_URL", "").strip().rstrip("/")
 ASSET_COUNT = 120
 PINTEREST_PAGE_SIZE = 50
-REQUEST_TIMEOUT = 20
+REQUEST_TIMEOUT = 10
 MAX_RETRIES = 3
 
 bot = telebot.TeleBot(BOT_TOKEN, parse_mode="HTML", threaded=False)
@@ -494,8 +494,11 @@ def create_handler(message):
     if not user_names.get(uid):
         bot.reply_to(message, "❌ Сначала: <code>/name Cat Pack</code>")
         return
-    bot.send_message(message.chat.id, "⏳ Запустил сборку пака. Это может занять несколько минут.")
-    executor.submit(create_job, message)
+    # Do the job inside this Vercel invocation. A detached ThreadPoolExecutor
+    # is not reliable on serverless: Vercel can freeze the instance as soon as
+    # the webhook response is returned, which made /create appear to hang.
+    bot.send_message(message.chat.id, "⏳ Запустил сборку пака. Pinterest уже ищет картинки…")
+    create_job(message)
 
 
 @bot.message_handler(func=lambda m: True)
