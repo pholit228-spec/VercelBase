@@ -5,7 +5,7 @@ import os
 import re
 import time
 import urllib.parse
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Dict, List
 
 import requests
@@ -353,22 +353,32 @@ def create_job(message):
 
         images = []
         failed = 0
-        for i, pin in enumerate(pins, 1):
-            try:
-                images.append(convert_to_webp(download_image(pin["photo_url"])))
-            except Exception as e:
-                failed += 1
-                log.warning("Pin %s failed: %s", pin.get("id"), e)
 
-            if i % 10 == 0:
+        # Process Pins concurrently so downloads do not block one another.
+        def process_pin(pin):
+            return convert_to_webp(download_image(pin["photo_url"]))
+
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            futures = {pool.submit(process_pin, pin): pin for pin in pins}
+            done = 0
+            for future in as_completed(futures):
+                pin = futures[future]
+                done += 1
                 try:
-                    bot.edit_message_text(
-                        f"📥 Обработка: <b>{i}/{len(pins)}</b>\n🖼 Готово: <b>{len(images)}</b>",
-                        message.chat.id,
-                        progress.message_id,
-                    )
-                except Exception:
-                    pass
+                    images.append(future.result())
+                except Exception as e:
+                    failed += 1
+                    log.warning("Pin %s failed: %s", pin.get("id"), e)
+
+                if done % 10 == 0 or done == len(pins):
+                    try:
+                        bot.edit_message_text(
+                            f"📥 Обработка: <b>{done}/{len(pins)}</b>\\n🖼 Готово: <b>{len(images)}</b>",
+                            message.chat.id,
+                            progress.message_id,
+                        )
+                    except Exception:
+                        pass
 
         if not images:
             raise RuntimeError("Ни одного изображения не удалось скачать.")
