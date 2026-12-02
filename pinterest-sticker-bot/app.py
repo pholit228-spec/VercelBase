@@ -52,6 +52,7 @@ def http_session() -> requests.Session:
 
 
 session = http_session()
+last_search_diagnostics = {}
 
 
 def _extract_pins(payload: dict) -> List[dict]:
@@ -126,7 +127,7 @@ def _extract_pins_from_html(html: str, query: str) -> List[dict]:
         url = url.replace("\\\\u0026", "&").replace("&amp;", "&")
         url = url.replace("\\\\u003D", "=").replace("\\\\u003F", "?")
         url = url.strip("'\"")
-        if not re.match(r'^https://i\\.pinimg\\.com/', url, re.I):
+        if not re.match(r'^https://i\.pinimg\.com/', url, re.I):
             return
         url = url.split("?", 1)[0]
         if url not in seen:
@@ -202,6 +203,7 @@ def search_pinterest(query: str, limit: int = ASSET_COUNT) -> List[Dict]:
     encoded = urllib.parse.quote(query)
     results, seen = [], set()
     bookmark = ""
+    diagnostics = {"query": query, "requested": limit, "html_pin_links": 0, "html_image_urls": 0, "html_images_accepted": 0, "resource_new_images": 0, "duplicates": 0, "stages": []}
 
     headers = {
         "User-Agent": (
@@ -249,6 +251,10 @@ def search_pinterest(query: str, limit: int = ASSET_COUNT) -> List[Dict]:
                 headers["X-App-Version"] = app_version.group(1)
 
             html_pins = _extract_pins_from_html(page_response.text, query)
+            diagnostics["html_image_urls"] = len(re.findall(r'https?:/{1,2}i\.pinimg\.com/[A-Za-z0-9_./%?=&-]+', page_response.text, flags=re.I))
+            diagnostics["html_images_accepted"] = len(html_pins)
+            diagnostics["html_pin_links"] = len(re.findall(r'/pin/(\d+)(?:/|["?])', page_response.text))
+            diagnostics["stages"].append(f"HTML: {len(html_pins)}")
             for pin in html_pins[:limit]:
                 results.append({
                     "id": str(len(results)),
@@ -312,8 +318,10 @@ def search_pinterest(query: str, limit: int = ASSET_COUNT) -> List[Dict]:
         for pin in _extract_pins(payload):
             url = pin["photo_url"]
             if url in seen:
+                diagnostics["duplicates"] += 1
                 continue
             seen.add(url)
+            diagnostics["resource_new_images"] += 1
             results.append({
                 "id": pin.get("id") or str(len(results)),
                 "photo_url": url,
@@ -330,7 +338,11 @@ def search_pinterest(query: str, limit: int = ASSET_COUNT) -> List[Dict]:
         bookmark = next_bookmark
         time.sleep(0.25)
 
-    log.info("Pinterest search %r -> %d images", query, len(results))
+    diagnostics["final"] = len(results)
+    diagnostics["stages"].append(f"final: {len(results)}")
+    global last_search_diagnostics
+    last_search_diagnostics = diagnostics
+    log.info("Pinterest search %r -> %d images; diagnostics=%s", query, len(results), diagnostics)
     return results[:limit]
 
 
@@ -488,8 +500,20 @@ def create_job(message):
             bot.edit_message_text("❌ Pinterest не вернул изображения. Попробуй другую тему.", message.chat.id, progress.message_id)
             return
 
+        note = ""
+        if len(pins) < limit:
+            d = last_search_diagnostics
+            note = (
+                f"\\n\\n<b>🔬 Диагностика поиска</b>\\n"
+                f"Запрошено: <b>{d.get('requested', limit)}</b>\\n"
+                f"Pin-ссылок в HTML: <b>{d.get('html_pin_links', 0)}</b>\\n"
+                f"URL картинок в HTML: <b>{d.get('html_image_urls', 0)}</b>\\n"
+                f"Принято из HTML: <b>{d.get('html_images_accepted', 0)}</b>\\n"
+                f"Дубликатов: <b>{d.get('duplicates', 0)}</b>\\n"
+                f"Этапы: <code>{', '.join(d.get('stages', []))}</code>"
+            )
         bot.edit_message_text(
-            f"📌 Найдено <b>{len(pins)}</b>. Скачиваю и конвертирую…",
+            f"📌 Найдено <b>{len(pins)}</b> из <b>{limit}</b>. Скачиваю и конвертирую…{note}",
             message.chat.id,
             progress.message_id,
         )
