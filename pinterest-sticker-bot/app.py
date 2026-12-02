@@ -112,10 +112,10 @@ def _extract_pins_from_html(html: str, query: str) -> List[dict]:
     # Search pages can lazy-load only a small subset of image URLs, while still
     # containing links to many distinct Pin pages. Collect both.
     candidates.extend(re.findall(
-        r'https?:/{1,2}i\\.pinimg\\.com/[A-Za-z0-9_./%?=&-]+',
+        r'https?:/{1,2}i\.pinimg\.com/[A-Za-z0-9_./%?=&-]+',
         html, flags=re.I
     ))
-    pin_ids = list(dict.fromkeys(re.findall(r'/pin/(\\d+)(?:/|["?])', html)))
+    pin_ids = list(dict.fromkeys(re.findall(r'/pin/(\d+)(?:/|["?])', html)))
     log.info(
         "Pinterest HTML search %r: pin_links=%d direct_image_urls=%d",
         query, len(pin_ids), len(candidates)
@@ -163,12 +163,12 @@ def _extract_pins_from_html(html: str, query: str) -> List[dict]:
                     return []
                 found = []
                 found.extend(re.findall(
-                    r'https?:/{1,2}i\\.pinimg\\.com/[A-Za-z0-9_./%?=&-]+',
+                    r'https?:/{1,2}i\.pinimg\.com/[A-Za-z0-9_./%?=&-]+',
                     r.text, flags=re.I
                 ))
                 for pattern in (
-                    r'"(?:url|src)"\\s*:\\s*"([^"]+)"',
-                    r'\\?"(?:url|src)\\?"\\s*:\\s*\\?"([^"\\\\]+)',
+                    r'"(?:url|src)"\s*:\s*"([^"]+)"',
+                    r'\?"(?:url|src)\?"\s*:\s*\?"([^"\\]+)',
                 ):
                     found.extend(re.findall(pattern, r.text, flags=re.I))
                 return found
