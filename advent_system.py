@@ -210,6 +210,19 @@ async def handle_message(message):
         locked = bool(row["locked"]) if row else False
         last_claim = row["last_claim_at"] if row else None
 
+        # Older versions of the Advent code could lock a user after only 24h.
+        # If that old lock is still present but the previous claim is within the
+        # new 72h window, automatically recover the streak.
+        if locked and last_claim is not None:
+            elapsed_since_claim = now - last_claim
+            if elapsed_since_claim <= timedelta(hours=72):
+                conn.execute(
+                    "UPDATE advent_progress SET locked=0 WHERE user_id=?",
+                    (user_id,),
+                )
+                conn.commit()
+                locked = False
+
         if locked:
             await message.answer(
                 "🔒 Адвент для тебя завершён досрочно.\n\n"
