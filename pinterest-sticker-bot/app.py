@@ -104,56 +104,95 @@ def _extract_pins(payload: dict) -> List[dict]:
 
 
 def _extract_pins_from_html(html: str, query: str) -> List[dict]:
-    """Extract real Pinterest CDN image URLs from the public search HTML.
-
-    Pinterest changes the exact HTML/JSON wrapper frequently, so do not depend
-    on one JSON shape. We accept only Pinterest image CDN URLs and normalize
-    escaped URLs before deduplicating them.
-    """
+    """Extract multiple Pins from Pinterest public search HTML."""
     results: List[dict] = []
     seen = set()
     candidates = []
 
-    # Direct CDN URLs are the most robust fallback across Pinterest page builds.
+    # Search pages can lazy-load only a small subset of image URLs, while still
+    # containing links to many distinct Pin pages. Collect both.
     candidates.extend(re.findall(
-        r'https?:/{1,2}i\.pinimg\.com/[A-Za-z0-9_./%?=&-]+',
-        html,
-        flags=re.I,
+        r'https?:/{1,2}i\\.pinimg\\.com/[A-Za-z0-9_./%?=&-]+',
+        html, flags=re.I
     ))
+    pin_ids = list(dict.fromkeys(re.findall(r'/pin/(\\d+)(?:/|["?])', html)))
+    log.info(
+        "Pinterest HTML search %r: pin_links=%d direct_image_urls=%d",
+        query, len(pin_ids), len(candidates)
+    )
 
-    # JSON-style image fields. \s is real regex whitespace here.
-    for pattern in (
-        r'"(?:url|src)"\s*:\s*"([^"]+)"',
-        r'\\?"(?:url|src)\\?"\s*:\s*\\?"([^"\\]+)',
-    ):
-        candidates.extend(re.findall(pattern, html, flags=re.I))
+    def add_url(raw: str):
+        url = raw.replace("\\\\/", "/").replace("\\\\u002F", "/")
+        url = url.replace("\\\\u0026", "&").replace("&amp;", "&")
+        url = url.replace("\\\\u003D", "=").replace("\\\\u003F", "?")
+        url = url.strip("'\"")
+        if not re.match(r'^https://i\\.pinimg\\.com/', url, re.I):
+            return
+        url = url.split("?", 1)[0]
+        if url not in seen:
+            seen.add(url)
+            results.append({"photo_url": url, "title": query})
 
     for raw in candidates:
-        url = raw
-        url = url.replace("\\/", "/").replace("\\u002F", "/")
-        url = url.replace("\\u0026", "&").replace("&amp;", "&")
-        url = url.replace("\\u003D", "=").replace("\\u003F", "?")
-        url = url.strip("'\"")
-
-        if not re.match(r'^https://i\.pinimg\.com/', url, re.I):
-            continue
-
-        url = url.split("?", 1)[0]
-        if url in seen:
-            continue
-
-        seen.add(url)
-        results.append({"photo_url": url, "title": query})
+        add_url(raw)
         if len(results) >= ASSET_COUNT:
             break
 
+    # If the search HTML did not expose enough image URLs, open individual
+    # Pinterest Pin pages. This is still Pinterest-only and usually bypasses
+    # the lazy-image limitation of the search result page.
+    if len(results) < ASSET_COUNT and pin_ids:
+        def fetch_pin(pin_id: str):
+            url = f"https://www.pinterest.com/pin/{pin_id}/"
+            try:
+                r = session.get(
+                    url,
+                    headers={
+                        "User-Agent": (
+                            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                            "AppleWebKit/537.36 (KHTML, like Gecko) "
+                            "Chrome/131.0.0.0 Safari/537.36"
+                        ),
+                        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+                        "Accept-Language": "en-US,en;q=0.9",
+                        "Referer": f"https://www.pinterest.com/search/pins/?q={urllib.parse.quote(query)}",
+                    },
+                    timeout=REQUEST_TIMEOUT,
+                )
+                if not r.ok:
+                    return []
+                found = []
+                found.extend(re.findall(
+                    r'https?:/{1,2}i\\.pinimg\\.com/[A-Za-z0-9_./%?=&-]+',
+                    r.text, flags=re.I
+                ))
+                for pattern in (
+                    r'"(?:url|src)"\\s*:\\s*"([^"]+)"',
+                    r'\\?"(?:url|src)\\?"\\s*:\\s*\\?"([^"\\\\]+)',
+                ):
+                    found.extend(re.findall(pattern, r.text, flags=re.I))
+                return found
+            except Exception as e:
+                log.warning("Pinterest pin page %s failed: %s", pin_id, e)
+                return []
+
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            futures = [pool.submit(fetch_pin, pin_id) for pin_id in pin_ids[:max(30, ASSET_COUNT)]]
+            for future in as_completed(futures):
+                for raw in future.result():
+                    add_url(raw)
+                    if len(results) >= ASSET_COUNT:
+                        break
+                if len(results) >= ASSET_COUNT:
+                    break
+
     log.info(
-        "Pinterest HTML extractor: html_bytes=%d candidate_urls=%d images=%d",
+        "Pinterest HTML extractor: html_bytes=%d pin_links=%d images=%d",
         len(html.encode("utf-8", errors="ignore")),
-        len(candidates),
+        len(pin_ids),
         len(results),
     )
-    return results
+    return results[:ASSET_COUNT]
 
 def search_pinterest(query: str, limit: int = ASSET_COUNT) -> List[Dict]:
     query = query.strip()
