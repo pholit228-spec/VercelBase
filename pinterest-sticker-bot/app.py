@@ -21,6 +21,7 @@ log = logging.getLogger(__name__)
 
 BOT_TOKEN = os.environ["BOT_TOKEN"].strip()
 WEBHOOK_SECRET = os.environ.get("WEBHOOK_SECRET", "").strip()
+WEBHOOK_URL = os.environ.get("WEBHOOK_URL", "").strip().rstrip("/")
 ASSET_COUNT = 120
 PINTEREST_PAGE_SIZE = 50
 REQUEST_TIMEOUT = 20
@@ -341,6 +342,15 @@ def unknown_handler(message):
 
 @app.get("/")
 def health():
+    if WEBHOOK_URL:
+        try:
+            params = {"url": f"{WEBHOOK_URL}/api/webhook"}
+            if WEBHOOK_SECRET:
+                params["secret_token"] = WEBHOOK_SECRET
+            r = requests.post(f"https://api.telegram.org/bot{BOT_TOKEN}/setWebhook", json=params, timeout=10)
+            log.info("setWebhook: %s", r.text[:300])
+        except Exception:
+            log.exception("setWebhook failed")
     return "Pinterest Sticker Bot OK", 200
 
 
