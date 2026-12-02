@@ -1,0 +1,364 @@
+import io
+import json
+import logging
+import os
+import re
+import time
+import urllib.parse
+from concurrent.futures import ThreadPoolExecutor
+from typing import Dict, List
+
+import requests
+from PIL import Image
+from flask import Flask, request, abort
+import telebot
+from telebot import types
+from requests.adapters import HTTPAdapter
+from urllib3.util.retry import Retry
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s | %(levelname)s | %(message)s")
+log = logging.getLogger(__name__)
+
+BOT_TOKEN = os.environ["BOT_TOKEN"].strip()
+WEBHOOK_SECRET = os.environ.get("WEBHOOK_SECRET", "").strip()
+ASSET_COUNT = 120
+PINTEREST_PAGE_SIZE = 50
+REQUEST_TIMEOUT = 20
+MAX_RETRIES = 3
+
+bot = telebot.TeleBot(BOT_TOKEN, parse_mode="HTML", threaded=False)
+app = Flask(__name__)
+executor = ThreadPoolExecutor(max_workers=4)
+
+user_themes: Dict[int, str] = {}
+user_names: Dict[int, str] = {}
+
+
+def http_session() -> requests.Session:
+    s = requests.Session()
+    retry = Retry(
+        total=MAX_RETRIES,
+        backoff_factor=1.2,
+        status_forcelist=[429, 500, 502, 503, 504],
+        allowed_methods=["GET"],
+        raise_on_status=False,
+    )
+    adapter = HTTPAdapter(max_retries=retry)
+    s.mount("https://", adapter)
+    s.mount("http://", adapter)
+    return s
+
+
+session = http_session()
+
+
+def search_pinterest(query: str, limit: int = ASSET_COUNT) -> List[Dict]:
+    query = query.strip()
+    if not query:
+        return []
+
+    url = "https://www.pinterest.com/resource/BaseSearchResource/get/"
+    encoded = urllib.parse.quote(query)
+    results, seen = [], set()
+    bookmark = ""
+
+    for page in range(1, 8):
+        if len(results) >= limit:
+            break
+
+        data = {
+            "options": {
+                "query": query,
+                "scope": "pins",
+                "page_size": min(PINTEREST_PAGE_SIZE, limit - len(results)),
+                "bookmarks": [bookmark],
+            },
+            "context": {},
+        }
+        params = {
+            "source_url": f"/search/pins/?q={encoded}",
+            "data": json.dumps(data, separators=(",", ":")),
+        }
+        headers = {
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131 Safari/537.36",
+            "X-Requested-With": "XMLHttpRequest",
+            "X-Pinterest-AppState": "active",
+            "X-Pinterest-Source-Url": "/ideas/",
+            "Accept": "application/json, text/javascript, */*; q=0.01",
+            "Accept-Language": "en-US,en;q=0.9",
+            "Referer": f"https://www.pinterest.com/search/pins/?q={encoded}",
+        }
+
+        try:
+            r = session.get(url, params=params, headers=headers, timeout=REQUEST_TIMEOUT)
+            r.raise_for_status()
+            payload = r.json()
+        except Exception as e:
+            log.warning("Pinterest page %s failed: %s", page, e)
+            break
+
+        resource = payload.get("resource_response", {})
+        page_data = resource.get("data", {}) or {}
+        pins = page_data.get("results", []) or []
+        if not isinstance(pins, list):
+            break
+
+        added = 0
+        for pin in pins:
+            if pin.get("type") == "story":
+                continue
+            images = pin.get("images") or {}
+            orig = images.get("orig") or {}
+            thumb = images.get("474x") or images.get("236x") or orig
+            orig_url = orig.get("url")
+            thumb_url = thumb.get("url") or orig_url
+            pin_id = str(pin.get("id", ""))
+            if not orig_url or orig_url in seen:
+                continue
+            seen.add(orig_url)
+            results.append({
+                "id": pin_id or str(len(results)),
+                "photo_url": orig_url,
+                "thumb_url": thumb_url,
+                "title": str(pin.get("grid_title") or pin.get("title") or query)[:64],
+            })
+            added += 1
+            if len(results) >= limit:
+                break
+
+        next_bookmark = resource.get("bookmark") or ""
+        if not next_bookmark or next_bookmark == bookmark or added == 0:
+            break
+        bookmark = next_bookmark
+        time.sleep(0.25)
+
+    return results[:limit]
+
+
+def download_image(url: str) -> bytes:
+    r = session.get(
+        url,
+        timeout=REQUEST_TIMEOUT,
+        headers={"User-Agent": "Mozilla/5.0"},
+    )
+    r.raise_for_status()
+    if not r.content:
+        raise ValueError("empty image")
+    if not r.headers.get("Content-Type", "").lower().startswith("image/"):
+        sig = r.content[:12]
+        if not (sig.startswith(b"\x89PNG") or sig.startswith(b"\xff\xd8") or sig.startswith(b"GIF8") or sig.startswith(b"RIFF") or sig.startswith(b"BM")):
+            raise ValueError("URL did not return an image")
+    return r.content
+
+
+def convert_to_webp(data: bytes) -> bytes:
+    with Image.open(io.BytesIO(data)) as image:
+        image = image.convert("RGBA")
+        image.thumbnail((512, 512), Image.Resampling.LANCZOS)
+        canvas = Image.new("RGBA", (512, 512), (0, 0, 0, 0))
+        canvas.alpha_composite(image, ((512 - image.width) // 2, (512 - image.height) // 2))
+        out = io.BytesIO()
+        canvas.save(out, format="WEBP", lossless=True, method=6)
+        return out.getvalue()
+
+
+def input_sticker(data: bytes, index: int) -> types.InputSticker:
+    return types.InputSticker(
+        sticker=types.InputFile(io.BytesIO(data), file_name=f"pin_{index}.webp"),
+        format="static",
+        emoji_list=["💎"],
+    )
+
+
+def pack_short_name(title: str, user_id: int) -> str:
+    username = re.sub(r"[^A-Za-z0-9_]", "", (bot.get_me().username or "bot")).lower() or "bot"
+    base = re.sub(r"_+", "_", re.sub(r"[^A-Za-z0-9]+", "_", title)).strip("_").lower()
+    if not base or not base[0].isalpha():
+        base = "pinterest"
+    unique = f"{base}_{user_id}_{int(time.time())}"
+    suffix = f"_by_{username}"
+    unique = unique[: max(1, 64 - len(suffix))].rstrip("_")
+    if not unique or not unique[0].isalpha():
+        unique = "pinterest"
+    return unique + suffix
+
+
+def create_sticker_pack(user_id: int, title: str, images: List[bytes]) -> str:
+    if not images:
+        raise ValueError("No stickers were generated")
+    short_name = pack_short_name(title, user_id)
+    bot.create_new_sticker_set(
+        user_id=user_id,
+        name=short_name,
+        title=title[:64],
+        stickers=[input_sticker(images[0], 1)],
+        sticker_type="regular",
+    )
+    for i, data in enumerate(images[1:], 2):
+        bot.add_sticker_to_set(
+            user_id=user_id,
+            name=short_name,
+            sticker=input_sticker(data, i),
+            emojis="💎",
+        )
+    return short_name
+
+
+@bot.message_handler(commands=["start", "help"])
+def help_handler(message):
+    bot.reply_to(
+        message,
+        "<b>🖼 Pinterest Sticker Bot</b>\n\n"
+        "Найду картинки на Pinterest и соберу из них Telegram-стикерпак.\n\n"
+        "<b>Команды:</b>\n"
+        "<code>/theme Cats</code> — тема поиска\n"
+        "<code>/name Cat Pack</code> — название пака\n"
+        "<code>/create</code> — найти до 120 картинок и создать пак\n"
+        "<code>/status</code> — текущие настройки\n"
+        "<code>/help</code> — помощь"
+    )
+
+
+@bot.message_handler(commands=["theme"])
+def theme_handler(message):
+    theme = message.text.partition(" ")[2].strip()
+    if not theme:
+        bot.reply_to(message, "❌ Пример: <code>/theme Minecraft</code>")
+        return
+    if len(theme) > 200:
+        bot.reply_to(message, "❌ Тема слишком длинная: максимум 200 символов.")
+        return
+    user_themes[message.from_user.id] = theme
+    bot.reply_to(message, f"✅ Тема: <b>{theme}</b>\nТеперь: <code>/name My Pack</code>")
+
+
+@bot.message_handler(commands=["name"])
+def name_handler(message):
+    name = message.text.partition(" ")[2].strip()
+    if not name:
+        bot.reply_to(message, "❌ Пример: <code>/name Cat Pack</code>")
+        return
+    if len(name) > 64:
+        bot.reply_to(message, "❌ Название пака максимум 64 символа.")
+        return
+    user_names[message.from_user.id] = name
+    bot.reply_to(message, f"✅ Название сохранено: <b>{name}</b>\nТеперь: <code>/create</code>")
+
+
+@bot.message_handler(commands=["status"])
+def status_handler(message):
+    uid = message.from_user.id
+    bot.reply_to(
+        message,
+        "<b>⚙️ Настройки</b>\n\n"
+        f"🔎 Тема: <b>{user_themes.get(uid, 'не задана')}</b>\n"
+        f"📦 Название: <b>{user_names.get(uid, 'не задано')}</b>",
+    )
+
+
+def create_job(message):
+    uid = message.from_user.id
+    theme = user_themes.get(uid)
+    title = user_names.get(uid)
+    progress = bot.send_message(message.chat.id, f"🔎 Ищу до <b>{ASSET_COUNT}</b> Pins по теме <b>{theme}</b>…")
+
+    try:
+        pins = search_pinterest(theme, ASSET_COUNT)
+        if not pins:
+            bot.edit_message_text("❌ Pinterest не вернул изображения. Попробуй другую тему.", message.chat.id, progress.message_id)
+            return
+
+        bot.edit_message_text(
+            f"📌 Найдено <b>{len(pins)}</b>. Скачиваю и конвертирую…",
+            message.chat.id,
+            progress.message_id,
+        )
+
+        images = []
+        failed = 0
+        for i, pin in enumerate(pins, 1):
+            try:
+                images.append(convert_to_webp(download_image(pin["photo_url"])))
+            except Exception as e:
+                failed += 1
+                log.warning("Pin %s failed: %s", pin.get("id"), e)
+
+            if i % 10 == 0:
+                try:
+                    bot.edit_message_text(
+                        f"📥 Обработка: <b>{i}/{len(pins)}</b>\n🖼 Готово: <b>{len(images)}</b>",
+                        message.chat.id,
+                        progress.message_id,
+                    )
+                except Exception:
+                    pass
+
+        if not images:
+            raise RuntimeError("Ни одного изображения не удалось скачать.")
+        bot.edit_message_text(
+            f"📦 Создаю <b>{title}</b>…\n🖼 Стикеров: <b>{len(images)}</b>",
+            message.chat.id,
+            progress.message_id,
+        )
+        short_name = create_sticker_pack(uid, title, images)
+        url = f"https://t.me/addstickers/{short_name}"
+        extra = f"\nℹ️ Не обработано: {failed}" if failed else ""
+        bot.edit_message_text(
+            f"🎉 <b>Готово!</b>\n\n"
+            f"📦 <b>{title}</b>\n🖼 Стикеров: <b>{len(images)}</b>\n"
+            f"🔎 Тема: <b>{theme}</b>{extra}\n\n"
+            f"👉 <a href=\"{url}\">Открыть стикерпак</a>",
+            message.chat.id,
+            progress.message_id,
+            disable_web_page_preview=True,
+        )
+    except Exception as e:
+        log.exception("create failed")
+        error = str(e)[:1800]
+        try:
+            bot.edit_message_text(f"❌ <b>Не удалось создать пак.</b>\n\n<code>{error}</code>", message.chat.id, progress.message_id)
+        except Exception:
+            bot.send_message(message.chat.id, f"❌ Ошибка создания пака: <code>{error}</code>")
+
+
+@bot.message_handler(commands=["create"])
+def create_handler(message):
+    uid = message.from_user.id
+    if not user_themes.get(uid):
+        bot.reply_to(message, "❌ Сначала: <code>/theme Cats</code>")
+        return
+    if not user_names.get(uid):
+        bot.reply_to(message, "❌ Сначала: <code>/name Cat Pack</code>")
+        return
+    bot.send_message(message.chat.id, "⏳ Запустил сборку пака. Это может занять несколько минут.")
+    executor.submit(create_job, message)
+
+
+@bot.message_handler(func=lambda m: True)
+def unknown_handler(message):
+    bot.reply_to(message, "🤔 Не знаю такой команды. Используй /help.")
+
+
+@app.get("/")
+def health():
+    return "Pinterest Sticker Bot OK", 200
+
+
+@app.post("/api/webhook")
+def webhook():
+    if WEBHOOK_SECRET:
+        supplied = request.headers.get("X-Telegram-Bot-Api-Secret-Token", "")
+        if supplied != WEBHOOK_SECRET:
+            abort(403)
+    try:
+        update = telebot.types.Update.de_json(request.get_data(as_text=True))
+        executor.submit(bot.process_new_updates, [update])
+        return "", 200
+    except Exception:
+        log.exception("webhook error")
+        return "", 200
+
+
+@app.get("/api/health")
+def api_health():
+    return {"ok": True, "service": "pinterest-sticker-bot"}, 200
