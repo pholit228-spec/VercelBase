@@ -16,3 +16,6 @@ After deployment, set Telegram webhook to:
 `https://YOUR-VERCEL-DOMAIN/api/webhook`
 
 with the same `WEBHOOK_SECRET` value.
+
+
+Webhook endpoint: `/api/webhook`.
