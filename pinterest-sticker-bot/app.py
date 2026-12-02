@@ -419,3 +419,27 @@ def webhook():
 @app.get("/api/health")
 def api_health():
     return {"ok": True, "service": "pinterest-sticker-bot"}, 200
+
+
+@app.get("/api/webhook-status")
+def webhook_status():
+    if not BOT_TOKEN:
+        return {"ok": False, "error": "BOT_TOKEN is not configured"}, 500
+    try:
+        r = requests.get(
+            f"https://api.telegram.org/bot{BOT_TOKEN}/getWebhookInfo",
+            timeout=10,
+        )
+        payload = r.json()
+        result = payload.get("result") or {}
+        return {
+            "ok": bool(payload.get("ok")),
+            "url": result.get("url", ""),
+            "pending_update_count": result.get("pending_update_count", 0),
+            "last_error_date": result.get("last_error_date"),
+            "last_error_message": result.get("last_error_message"),
+            "max_connections": result.get("max_connections"),
+        }, 200 if payload.get("ok") else 502
+    except Exception as e:
+        log.exception("webhook status failed")
+        return {"ok": False, "error": type(e).__name__}, 500
