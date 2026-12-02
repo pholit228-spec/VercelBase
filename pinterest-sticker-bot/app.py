@@ -53,15 +53,81 @@ def http_session() -> requests.Session:
 session = http_session()
 
 
+def _extract_pins(payload: dict) -> List[dict]:
+    resource = payload.get("resource_response") or {}
+    data = resource.get("data") or {}
+    if isinstance(data, list):
+        pins = data
+    else:
+        pins = data.get("results") or []
+
+    if not isinstance(pins, list):
+        return []
+
+    out = []
+    for pin in pins:
+        if not isinstance(pin, dict) or pin.get("type") == "story":
+            continue
+        images = pin.get("images") or {}
+        candidates = [
+            images.get("orig"),
+            images.get("736x"),
+            images.get("564x"),
+            images.get("474x"),
+            images.get("236x"),
+        ]
+        image_url = next(
+            (
+                item.get("url")
+                for item in candidates
+                if isinstance(item, dict) and item.get("url")
+            ),
+            None,
+        )
+        if not image_url:
+            for key in ("image", "image_url", "url"):
+                value = pin.get(key)
+                if isinstance(value, str) and value.startswith(("http://", "https://")):
+                    image_url = value
+                    break
+                if isinstance(value, dict) and value.get("url"):
+                    image_url = value["url"]
+                    break
+        if image_url:
+            out.append({
+                "id": str(pin.get("id", "")),
+                "photo_url": image_url,
+                "title": str(pin.get("grid_title") or pin.get("title") or "")[:64],
+            })
+    return out
+
+
 def search_pinterest(query: str, limit: int = ASSET_COUNT) -> List[Dict]:
     query = query.strip()
     if not query:
         return []
 
-    url = "https://www.pinterest.com/resource/BaseSearchResource/get/"
     encoded = urllib.parse.quote(query)
     results, seen = [], set()
     bookmark = ""
+
+    endpoints = [
+        "https://www.pinterest.com/resource/BaseSearchResource/get/",
+        "https://www.pinterest.com/resource/SearchResource/get/",
+    ]
+
+    headers = {
+        "User-Agent": (
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+            "AppleWebKit/537.36 (KHTML, like Gecko) "
+            "Chrome/131.0.0.0 Safari/537.36"
+        ),
+        "X-Requested-With": "XMLHttpRequest",
+        "X-Pinterest-AppState": "active",
+        "Accept": "application/json, text/javascript, */*; q=0.01",
+        "Accept-Language": "en-US,en;q=0.9",
+        "Referer": f"https://www.pinterest.com/search/pins/?q={encoded}",
+    }
 
     for page in range(1, 8):
         if len(results) >= limit:
@@ -72,7 +138,7 @@ def search_pinterest(query: str, limit: int = ASSET_COUNT) -> List[Dict]:
                 "query": query,
                 "scope": "pins",
                 "page_size": min(PINTEREST_PAGE_SIZE, limit - len(results)),
-                "bookmarks": [bookmark],
+                "bookmarks": [bookmark] if bookmark else [],
             },
             "context": {},
         }
@@ -80,61 +146,71 @@ def search_pinterest(query: str, limit: int = ASSET_COUNT) -> List[Dict]:
             "source_url": f"/search/pins/?q={encoded}",
             "data": json.dumps(data, separators=(",", ":")),
         }
-        headers = {
-            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131 Safari/537.36",
-            "X-Requested-With": "XMLHttpRequest",
-            "X-Pinterest-AppState": "active",
-            "X-Pinterest-Source-Url": "/ideas/",
-            "Accept": "application/json, text/javascript, */*; q=0.01",
-            "Accept-Language": "en-US,en;q=0.9",
-            "Referer": f"https://www.pinterest.com/search/pins/?q={encoded}",
-        }
 
-        try:
-            r = session.get(url, params=params, headers=headers, timeout=REQUEST_TIMEOUT)
-            r.raise_for_status()
-            payload = r.json()
-        except Exception as e:
-            log.warning("Pinterest page %s failed: %s", page, e)
+        payload = None
+        for endpoint in endpoints:
+            try:
+                r = session.get(endpoint, params=params, headers=headers, timeout=REQUEST_TIMEOUT)
+                if r.ok:
+                    candidate = r.json()
+                    if _extract_pins(candidate):
+                        payload = candidate
+                        break
+                    log.warning("Pinterest endpoint returned no pins: %s", endpoint)
+                else:
+                    log.warning("Pinterest endpoint %s returned HTTP %s", endpoint, r.status_code)
+            except Exception as e:
+                log.warning("Pinterest endpoint %s failed: %s", endpoint, e)
+
+        if payload is None:
+            try:
+                page_url = f"https://www.pinterest.com/search/pins/?q={encoded}"
+                html = session.get(page_url, headers=headers, timeout=REQUEST_TIMEOUT).text
+                # Pinterest HTML contains escaped JSON with image URLs. Extract
+                # common Pinterest CDN image links without depending on one API shape.
+                urls = re.findall(
+                    r'https?://[^"\\\s]+?\.(?:jpg|jpeg|png|webp)(?:\?[^"\\\s]*)?',
+                    html,
+                    flags=re.I,
+                )
+                pins_from_html = [{"photo_url": u.replace("\\/", "/"), "title": query} for u in urls]
+                if pins_from_html:
+                    payload = {"resource_response": {"data": pins_from_html}}
+                else:
+                    log.warning("Pinterest HTML fallback returned no image URLs")
+            except Exception as e:
+                log.warning("Pinterest HTML fallback failed: %s", e)
+
+        if payload is None:
             break
 
-        resource = payload.get("resource_response", {})
-        page_data = resource.get("data", {}) or {}
-        pins = page_data.get("results", []) or []
-        if not isinstance(pins, list):
+        pins = _extract_pins(payload)
+        if not pins:
             break
 
-        added = 0
         for pin in pins:
-            if pin.get("type") == "story":
+            url = pin["photo_url"]
+            if url in seen:
                 continue
-            images = pin.get("images") or {}
-            orig = images.get("orig") or {}
-            thumb = images.get("474x") or images.get("236x") or orig
-            orig_url = orig.get("url")
-            thumb_url = thumb.get("url") or orig_url
-            pin_id = str(pin.get("id", ""))
-            if not orig_url or orig_url in seen:
-                continue
-            seen.add(orig_url)
+            seen.add(url)
             results.append({
-                "id": pin_id or str(len(results)),
-                "photo_url": orig_url,
-                "thumb_url": thumb_url,
-                "title": str(pin.get("grid_title") or pin.get("title") or query)[:64],
+                "id": pin.get("id") or str(len(results)),
+                "photo_url": url,
+                "thumb_url": url,
+                "title": pin.get("title") or query,
             })
-            added += 1
             if len(results) >= limit:
                 break
 
+        resource = payload.get("resource_response") or {}
         next_bookmark = resource.get("bookmark") or ""
-        if not next_bookmark or next_bookmark == bookmark or added == 0:
+        if not next_bookmark or next_bookmark == bookmark or len(pins) == 0:
             break
         bookmark = next_bookmark
         time.sleep(0.25)
 
+    log.info("Pinterest search %r -> %d images", query, len(results))
     return results[:limit]
-
 
 def download_image(url: str) -> bytes:
     r = session.get(
