@@ -33,6 +33,7 @@ executor = ThreadPoolExecutor(max_workers=4)
 
 user_themes: Dict[int, str] = {}
 user_names: Dict[int, str] = {}
+user_limits: Dict[int, int] = {}
 
 
 def http_session() -> requests.Session:
@@ -166,8 +167,6 @@ def search_pinterest(query: str, limit: int = ASSET_COUNT) -> List[Dict]:
             try:
                 page_url = f"https://www.pinterest.com/search/pins/?q={encoded}"
                 html = session.get(page_url, headers=headers, timeout=REQUEST_TIMEOUT).text
-                # Pinterest HTML contains escaped JSON with image URLs. Extract
-                # common Pinterest CDN image links without depending on one API shape.
                 urls = re.findall(
                     r'https?://[^"\\\s]+?\.(?:jpg|jpeg|png|webp)(?:\?[^"\\\s]*)?',
                     html,
@@ -211,6 +210,7 @@ def search_pinterest(query: str, limit: int = ASSET_COUNT) -> List[Dict]:
 
     log.info("Pinterest search %r -> %d images", query, len(results))
     return results[:limit]
+
 
 def download_image(url: str) -> bytes:
     r = session.get(
@@ -290,7 +290,8 @@ def help_handler(message):
         "<b>Команды:</b>\n"
         "<code>/theme Cats</code> — тема поиска\n"
         "<code>/name Cat Pack</code> — название пака\n"
-        "<code>/create</code> — найти до 120 картинок и создать пак\n"
+        "<code>/limit 30</code> — лимит стикеров (1–120)\n"
+        "<code>/create</code> — найти картинки и создать пак\n"
         "<code>/status</code> — текущие настройки\n"
         "<code>/help</code> — помощь"
     )
@@ -322,6 +323,24 @@ def name_handler(message):
     bot.reply_to(message, f"✅ Название сохранено: <b>{name}</b>\nТеперь: <code>/create</code>")
 
 
+@bot.message_handler(commands=["limit"])
+def limit_handler(message):
+    value = message.text.partition(" ")[2].strip()
+    if not value:
+        bot.reply_to(message, "❌ Пример: <code>/limit 30</code>\nДиапазон: 1–120")
+        return
+    try:
+        limit = int(value)
+    except ValueError:
+        bot.reply_to(message, "❌ Лимит должен быть целым числом от 1 до 120.")
+        return
+    if not 1 <= limit <= ASSET_COUNT:
+        bot.reply_to(message, f"❌ Лимит должен быть от 1 до {ASSET_COUNT}.")
+        return
+    user_limits[message.from_user.id] = limit
+    bot.reply_to(message, f"✅ Лимит стикеров: <b>{limit}</b>\nТеперь: <code>/create</code>")
+
+
 @bot.message_handler(commands=["status"])
 def status_handler(message):
     uid = message.from_user.id
@@ -329,7 +348,8 @@ def status_handler(message):
         message,
         "<b>⚙️ Настройки</b>\n\n"
         f"🔎 Тема: <b>{user_themes.get(uid, 'не задана')}</b>\n"
-        f"📦 Название: <b>{user_names.get(uid, 'не задано')}</b>",
+        f"📦 Название: <b>{user_names.get(uid, 'не задано')}</b>\n"
+        f"🖼 Лимит: <b>{user_limits.get(uid, ASSET_COUNT)}</b>",
     )
 
 
@@ -337,10 +357,11 @@ def create_job(message):
     uid = message.from_user.id
     theme = user_themes.get(uid)
     title = user_names.get(uid)
-    progress = bot.send_message(message.chat.id, f"🔎 Ищу до <b>{ASSET_COUNT}</b> Pins по теме <b>{theme}</b>…")
+    limit = user_limits.get(uid, ASSET_COUNT)
+    progress = bot.send_message(message.chat.id, f"🔎 Ищу до <b>{limit}</b> Pins по теме <b>{theme}</b>…")
 
     try:
-        pins = search_pinterest(theme, ASSET_COUNT)
+        pins = search_pinterest(theme, limit)
         if not pins:
             bot.edit_message_text("❌ Pinterest не вернул изображения. Попробуй другую тему.", message.chat.id, progress.message_id)
             return
@@ -354,7 +375,6 @@ def create_job(message):
         images = []
         failed = 0
 
-        # Process Pins concurrently so downloads do not block one another.
         def process_pin(pin):
             return convert_to_webp(download_image(pin["photo_url"]))
 
@@ -493,8 +513,6 @@ def webhook():
 
         log.info("Telegram update received: update_id=%s", update.update_id)
 
-        # Do not hand the Telegram update to a background thread here.
-        # Vercel may freeze the serverless function immediately after return 200.
         bot.process_new_updates([update])
         return "", 200
     except Exception:
