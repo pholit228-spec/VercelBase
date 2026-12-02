@@ -203,7 +203,7 @@ def search_pinterest(query: str, limit: int = ASSET_COUNT) -> List[Dict]:
     encoded = urllib.parse.quote(query)
     results, seen = [], set()
     bookmark = ""
-    diagnostics = {"query": query, "requested": limit, "html_pin_links": 0, "html_image_urls": 0, "html_images_accepted": 0, "resource_new_images": 0, "duplicates": 0, "stages": []}
+    diagnostics = {"query": query, "requested": limit, "html_pin_links": 0, "html_image_urls": 0, "html_images_accepted": 0, "resource_new_images": 0, "duplicates": 0, "stages": [], "selected": [], "page_http_status": None, "page_bytes": 0}
 
     headers = {
         "User-Agent": (
@@ -235,6 +235,8 @@ def search_pinterest(query: str, limit: int = ASSET_COUNT) -> List[Dict]:
             },
             timeout=REQUEST_TIMEOUT,
         )
+        diagnostics["page_http_status"] = page_response.status_code
+        diagnostics["page_bytes"] = len(page_response.content or b"")
         if page_response.ok:
             # Reuse the Pinterest page session/cookies for the internal XHR search.
             # Pinterest's bot protection expects these browser-specific headers.
@@ -263,6 +265,7 @@ def search_pinterest(query: str, limit: int = ASSET_COUNT) -> List[Dict]:
                     "title": query,
                 })
                 seen.add(pin["photo_url"])
+                diagnostics["selected"].append({"source": "Pinterest HTML", "url": pin["photo_url"]})
             log.info(
                 "Pinterest HTML search %r -> %d images; session=%s csrf=%s",
                 query, len(results), bool(session.cookies), bool(csrftoken),
@@ -322,6 +325,7 @@ def search_pinterest(query: str, limit: int = ASSET_COUNT) -> List[Dict]:
                 continue
             seen.add(url)
             diagnostics["resource_new_images"] += 1
+            diagnostics["selected"].append({"source": "Pinterest resource API", "id": pin.get("id", ""), "url": url})
             results.append({
                 "id": pin.get("id") or str(len(results)),
                 "photo_url": url,
@@ -500,20 +504,9 @@ def create_job(message):
             bot.edit_message_text("❌ Pinterest не вернул изображения. Попробуй другую тему.", message.chat.id, progress.message_id)
             return
 
-        note = ""
-        if len(pins) < limit:
-            d = last_search_diagnostics
-            note = (
-                f"\\n\\n<b>🔬 Диагностика поиска</b>\\n"
-                f"Запрошено: <b>{d.get('requested', limit)}</b>\\n"
-                f"Pin-ссылок в HTML: <b>{d.get('html_pin_links', 0)}</b>\\n"
-                f"URL картинок в HTML: <b>{d.get('html_image_urls', 0)}</b>\\n"
-                f"Принято из HTML: <b>{d.get('html_images_accepted', 0)}</b>\\n"
-                f"Дубликатов: <b>{d.get('duplicates', 0)}</b>\\n"
-                f"Этапы: <code>{', '.join(d.get('stages', []))}</code>"
-            )
+        d = dict(last_search_diagnostics or {})
         bot.edit_message_text(
-            f"📌 Найдено <b>{len(pins)}</b> из <b>{limit}</b>. Скачиваю и конвертирую…{note}",
+            f"📌 Найдено <b>{len(pins)}</b> из <b>{limit}</b>. Скачиваю и конвертирую…",
             message.chat.id,
             progress.message_id,
         )
@@ -556,11 +549,36 @@ def create_job(message):
         short_name = create_sticker_pack(uid, title, images)
         url = f"https://t.me/addstickers/{short_name}"
         extra = f"\nℹ️ Не обработано: {failed}" if failed else ""
+        diag = ""
+        if len(pins) < limit:
+            if d.get("html_pin_links", 0) == 0 and d.get("html_image_urls", 0) == 0 and d.get("resource_new_images", 0) == 0:
+                why = "Pinterest не отдал извлекаемые Pin-ссылки или URL картинок."
+            elif d.get("html_images_accepted", 0) + d.get("resource_new_images", 0) <= 1:
+                why = "Pinterest отдал только одну уникальную картинку; остальные результаты не были доступны или совпали."
+            else:
+                why = "Часть результатов оказалась недоступна или повторялась."
+            selected_lines = []
+            for item in d.get("selected", [])[:3]:
+                path_part = urllib.parse.urlparse(item.get("url", "")).path.rsplit("/", 1)[-1]
+                label = item.get("id") or path_part or "ID не найден"
+                selected_lines.append(f"• {item.get('source', 'Pinterest')}: <code>{label}</code>")
+            diag = (
+                "\\n\\n<b>🔬 Почему получился такой результат</b>\\n"
+                f"Запрошено: <b>{limit}</b>; найдено: <b>{len(pins)}</b>\\n"
+                f"HTTP поиска: <b>{d.get('page_http_status', 'нет данных')}</b>; HTML: <b>{d.get('page_bytes', 0)} байт</b>\\n"
+                f"Pin-ссылок: <b>{d.get('html_pin_links', 0)}</b>; URL картинок: <b>{d.get('html_image_urls', 0)}</b>\\n"
+                f"Принято из HTML: <b>{d.get('html_images_accepted', 0)}</b>; новых из API: <b>{d.get('resource_new_images', 0)}</b>\\n"
+                f"Дубликатов: <b>{d.get('duplicates', 0)}</b>\\n"
+                f"Этапы: <code>{', '.join(d.get('stages', []))}</code>\\n"
+                f"<i>{why}</i>"
+            )
+            if selected_lines:
+                diag += "\\nВыбранные результаты:\\n" + "\\n".join(selected_lines)
         bot.edit_message_text(
-            f"🎉 <b>Готово!</b>\n\n"
-            f"📦 <b>{title}</b>\n🖼 Стикеров: <b>{len(images)}</b>\n"
-            f"🔎 Тема: <b>{theme}</b>{extra}\n\n"
-            f"👉 <a href=\"{url}\">Открыть стикерпак</a>",
+            f"🎉 <b>Готово!</b>\\n\\n"
+            f"📦 <b>{title}</b>\\n🖼 Стикеров: <b>{len(images)}</b>\\n"
+            f"🔎 Тема: <b>{theme}</b>{extra}\\n\\n"
+            f"👉 <a href=\\"{url}\\">Открыть стикерпак</a>{diag}",
             message.chat.id,
             progress.message_id,
             disable_web_page_preview=True,
