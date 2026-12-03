@@ -507,12 +507,19 @@ def pack_short_name(title: str, user_id: int) -> str:
     return unique + suffix
 
 
-def create_sticker_pack(user_id: int, title: str, images: List[bytes]) -> str:
+def create_sticker_pack(owner_user_id: int, title: str, images: List[bytes]) -> str:
     if not images:
         raise ValueError("No stickers were generated")
-    short_name = pack_short_name(title, user_id)
+
+    # IMPORTANT: this must be the Telegram user's ID, not chat.id,
+    # bot.id, or any PostgreSQL/internal ID. The created sticker set is
+    # owned by this Telegram user.
+    owner_user_id = int(owner_user_id)
+    short_name = pack_short_name(title, owner_user_id)
+    log.info("Creating sticker pack %r for Telegram user_id=%s", title, owner_user_id)
+
     bot.create_new_sticker_set(
-        user_id=user_id,
+        user_id=owner_user_id,
         name=short_name,
         title=title[:64],
         stickers=[input_sticker(images[0], 1)],
@@ -520,7 +527,7 @@ def create_sticker_pack(user_id: int, title: str, images: List[bytes]) -> str:
     )
     for i, data in enumerate(images[1:], 2):
         bot.add_sticker_to_set(
-            user_id=user_id,
+            user_id=owner_user_id,
             name=short_name,
             sticker=input_sticker(data, i),
             emojis="💎",
@@ -654,7 +661,10 @@ def create_job(message):
             message.chat.id,
             progress.message_id,
         )
-        short_name = create_sticker_pack(uid, title, images)
+        # message.from_user.id is the actual Telegram account that owns
+        # the sticker set. Keep this separate from message.chat.id.
+        owner_user_id = int(message.from_user.id)
+        short_name = create_sticker_pack(owner_user_id, title, images)
         url = f"https://t.me/addstickers/{short_name}"
         extra = f"\nℹ️ Не обработано: {failed}" if failed else ""
         diag = ""
