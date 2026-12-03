@@ -3,3 +3,4 @@ pyTelegramBotAPI>=4.29,<5
 Pillow>=11,<13
 requests>=2.32,<3
 urllib3>=2.0,<3
+psycopg[binary]>=3.2,<4
