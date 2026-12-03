@@ -15,6 +15,7 @@ import telebot
 from telebot import types
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
+import psycopg
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s | %(levelname)s | %(message)s")
 log = logging.getLogger(__name__)
@@ -34,6 +35,100 @@ executor = ThreadPoolExecutor(max_workers=4)
 user_themes: Dict[int, str] = {}
 user_names: Dict[int, str] = {}
 user_limits: Dict[int, int] = {}
+DB_URL = os.environ.get("DATABASE_URL", "").strip()
+DB_READY = False
+DB_LAST_INIT = 0.0
+
+
+
+def db_conn():
+    if not DB_URL:
+        raise RuntimeError("DATABASE_URL is not configured")
+    return psycopg.connect(DB_URL, connect_timeout=5)
+
+
+def ensure_db():
+    global DB_READY, DB_LAST_INIT
+    if DB_READY and time.time() - DB_LAST_INIT < 300:
+        return
+    with db_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("""
+                CREATE TABLE IF NOT EXISTS bot_user_settings (
+                    user_id BIGINT PRIMARY KEY,
+                    theme TEXT,
+                    pack_name TEXT,
+                    sticker_limit INTEGER NOT NULL DEFAULT 120,
+                    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+                )
+            """)
+            cur.execute("""
+                CREATE TABLE IF NOT EXISTS bot_processed_updates (
+                    update_id BIGINT PRIMARY KEY,
+                    processed_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+                )
+            """)
+        conn.commit()
+    DB_READY = True
+    DB_LAST_INIT = time.time()
+
+
+def get_user_settings(user_id: int):
+    ensure_db()
+    with db_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT theme, pack_name, sticker_limit FROM bot_user_settings WHERE user_id = %s",
+                (user_id,),
+            )
+            row = cur.fetchone()
+    if not row:
+        return None, None, 120
+    return row[0], row[1], row[2]
+
+
+def save_user_setting(user_id: int, field: str, value):
+    if field not in {"theme", "pack_name", "sticker_limit"}:
+        raise ValueError("invalid setting")
+    ensure_db()
+    with db_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO bot_user_settings (user_id, theme, pack_name, sticker_limit)
+                VALUES (%s, NULL, NULL, 120)
+                ON CONFLICT (user_id) DO NOTHING
+                """,
+                (user_id,),
+            )
+            cur.execute(
+                f"UPDATE bot_user_settings SET {field} = %s, updated_at = NOW() WHERE user_id = %s",
+                (value, user_id),
+            )
+        conn.commit()
+
+
+def claim_update(update_id: int) -> bool:
+    ensure_db()
+    with db_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                "INSERT INTO bot_processed_updates (update_id) VALUES (%s) ON CONFLICT DO NOTHING RETURNING update_id",
+                (update_id,),
+            )
+            claimed = cur.fetchone() is not None
+        conn.commit()
+    return claimed
+
+
+def purge_old_updates():
+    ensure_db()
+    with db_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                "DELETE FROM bot_processed_updates WHERE processed_at < NOW() - INTERVAL '15 minutes'"
+            )
+        conn.commit()
 
 
 def http_session() -> requests.Session:
@@ -458,7 +553,7 @@ def theme_handler(message):
     if len(theme) > 200:
         bot.reply_to(message, "❌ Тема слишком длинная: максимум 200 символов.")
         return
-    user_themes[message.from_user.id] = theme
+    save_user_setting(message.from_user.id, "theme", theme)
     bot.reply_to(message, f"✅ Тема: <b>{theme}</b>\nТеперь: <code>/name My Pack</code>")
 
 
@@ -471,7 +566,7 @@ def name_handler(message):
     if len(name) > 64:
         bot.reply_to(message, "❌ Название пака максимум 64 символа.")
         return
-    user_names[message.from_user.id] = name
+    save_user_setting(message.from_user.id, "pack_name", name)
     bot.reply_to(message, f"✅ Название сохранено: <b>{name}</b>\nТеперь: <code>/create</code>")
 
 
@@ -489,27 +584,26 @@ def limit_handler(message):
     if not 1 <= limit <= ASSET_COUNT:
         bot.reply_to(message, f"❌ Лимит должен быть от 1 до {ASSET_COUNT}.")
         return
-    user_limits[message.from_user.id] = limit
+    save_user_setting(message.from_user.id, "sticker_limit", limit)
     bot.reply_to(message, f"✅ Лимит стикеров: <b>{limit}</b>\nТеперь: <code>/create</code>")
 
 
 @bot.message_handler(commands=["status"])
 def status_handler(message):
     uid = message.from_user.id
+    theme, title, limit = get_user_settings(uid)
     bot.reply_to(
         message,
         "<b>⚙️ Настройки</b>\n\n"
-        f"🔎 Тема: <b>{user_themes.get(uid, 'не задана')}</b>\n"
-        f"📦 Название: <b>{user_names.get(uid, 'не задано')}</b>\n"
-        f"🖼 Лимит: <b>{user_limits.get(uid, ASSET_COUNT)}</b>",
+        f"🔎 Тема: <b>{theme or 'не задана'}</b>\n"
+        f"📦 Название: <b>{title or 'не задано'}</b>\n"
+        f"🖼 Лимит: <b>{limit}</b>",
     )
 
 
 def create_job(message):
     uid = message.from_user.id
-    theme = user_themes.get(uid)
-    title = user_names.get(uid)
-    limit = user_limits.get(uid, ASSET_COUNT)
+    theme, title, limit = get_user_settings(uid)
     progress = bot.send_message(message.chat.id, f"🔎 Ищу до <b>{limit}</b> Pins по теме <b>{theme}</b>…")
 
     try:
@@ -618,10 +712,11 @@ def create_job(message):
 @bot.message_handler(commands=["create"])
 def create_handler(message):
     uid = message.from_user.id
-    if not user_themes.get(uid):
+    theme, title, limit = get_user_settings(uid)
+    if not theme:
         bot.reply_to(message, "❌ Сначала: <code>/theme Cats</code>")
         return
-    if not user_names.get(uid):
+    if not title:
         bot.reply_to(message, "❌ Сначала: <code>/name Cat Pack</code>")
         return
     # Do the job inside this Vercel invocation. A detached ThreadPoolExecutor
@@ -707,15 +802,10 @@ def webhook():
         # Drop expired entries and reject duplicate deliveries before any bot
         # handler can run. Telegram retries the same update_id if the webhook
         # response is not acknowledged quickly enough.
-        for old_id, seen_at in list(processed_updates.items()):
-            if now - seen_at > PROCESSED_UPDATE_TTL:
-                processed_updates.pop(old_id, None)
-
-        if update_id in processed_updates:
+        purge_old_updates()
+        if not claim_update(update_id):
             log.warning("Duplicate Telegram update ignored: update_id=%s", update_id)
             return Response("ok\n", status=200, mimetype="text/plain")
-
-        processed_updates[update_id] = now
         log.info("Telegram update received: update_id=%s", update_id)
 
         # Acknowledge Telegram immediately, then keep the Vercel Function
