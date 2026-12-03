@@ -546,7 +546,7 @@ def create_job(message):
                 if done % 10 == 0 or done == len(pins):
                     try:
                         bot.edit_message_text(
-                            f"📥 Обработка: <b>{done}/{len(pins)}</b>\\n🖼 Готово: <b>{len(images)}</b>",
+                            f"📥 Обработка: <b>{done}/{len(pins)}</b>\n🖼 Готово: <b>{len(images)}</b>",
                             message.chat.id,
                             progress.message_id,
                         )
@@ -579,21 +579,28 @@ def create_job(message):
                 label = item.get("id") or path_part or "ID не найден"
                 selected_lines.append(f"• {item.get('source', 'Pinterest')}: <code>{label}</code>")
             diag = (
-                "\\n\\n<b>🔬 Почему получился такой результат</b>\\n"
-                f"Запрошено: <b>{limit}</b>; найдено Pinterest: <b>{len(pins)}</b>; скачано в пак: <b>{len(images)}</b>; ошибок конвертации/скачивания: <b>{failed}</b>\\n"
-                f"HTTP поиска: <b>{d.get('page_http_status', 'нет данных')}</b>; HTML: <b>{d.get('page_bytes', 0)} байт</b>\\n"
-                f"Pin-ссылок: <b>{d.get('html_pin_links', 0)}</b>; URL картинок: <b>{d.get('html_image_urls', 0)}</b>\\n"
-                f"Принято из HTML: <b>{d.get('html_images_accepted', 0)}</b>; новых из API: <b>{d.get('resource_new_images', 0)}</b>\\n"
-                f"Дубликатов: <b>{d.get('duplicates', 0)}</b>\\n"
-                f"Этапы: <code>{', '.join(d.get('stages', []))}</code>\\n"
+                "\n\n<b>🔬 Почему получился такой результат</b>\n"
+                f"📌 <b>Результат поиска</b>\n"
+                f"Запрошено: <b>{limit}</b>\n"
+                f"Найдено Pinterest: <b>{len(pins)}</b>\n"
+                f"Скачано в пак: <b>{len(images)}</b>\n"
+                f"Ошибок скачивания/конвертации: <b>{failed}</b>\n"
+                f"🌐 HTTP поиска: <b>{d.get('page_http_status', 'нет данных')}</b>\n"
+                f"📄 HTML: <b>{d.get('page_bytes', 0)} байт</b>\n"
+                f"🔗 Pin-ссылок: <b>{d.get('html_pin_links', 0)}</b>\n"
+                f"🖼 URL картинок: <b>{d.get('html_image_urls', 0)}</b>\n"
+                f"🌐 Из HTML: <b>{d.get('html_images_accepted', 0)}</b>\n"
+                f"⚡ Новых из API: <b>{d.get('resource_new_images', 0)}</b>\n"
+                f"♻️ Дубликатов: <b>{d.get('duplicates', 0)}</b>\n"
+                f"🧩 Этапы: <code>{', '.join(d.get('stages', []))}</code>\n"
                 f"<i>{why}</i>"
             )
             if selected_lines:
-                diag += "\\nВыбранные результаты:\\n" + "\\n".join(selected_lines)
+                diag += "\nВыбранные результаты:\n" + "\n".join(selected_lines)
         bot.edit_message_text(
-            f"🎉 <b>Готово!</b>\\n\\n"
-            f"📦 <b>{title}</b>\\n🖼 Стикеров: <b>{len(images)}</b>\\n"
-            f"🔎 Тема: <b>{theme}</b>{extra}\\n\\n"
+            f"🎉 <b>Готово!</b>\n\n"
+            f"📦 <b>{title}</b>\n🖼 Стикеров: <b>{len(images)}</b>\n"
+            f"🔎 Тема: <b>{theme}</b>{extra}\n\n"
             f'👉 <a href="{url}">Открыть стикерпак</a>{diag}',
             message.chat.id,
             progress.message_id,
@@ -706,7 +713,7 @@ def webhook():
 
         if update_id in processed_updates:
             log.warning("Duplicate Telegram update ignored: update_id=%s", update_id)
-            return Response("ok\\n", status=200, mimetype="text/plain")
+            return Response("ok\n", status=200, mimetype="text/plain")
 
         processed_updates[update_id] = now
         log.info("Telegram update received: update_id=%s", update_id)
@@ -717,7 +724,7 @@ def webhook():
         # the same update and create the pack again.
         @stream_with_context
         def generate():
-            yield "ok\\n"
+            yield "ok\n"
             bot.process_new_updates([update])
 
         return Response(generate(), status=200, mimetype="text/plain")
