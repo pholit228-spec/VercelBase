@@ -10,7 +10,7 @@ from typing import Dict, List
 
 import requests
 from PIL import Image
-from flask import Flask, request, abort
+from flask import Flask, request, abort, Response, stream_with_context
 import telebot
 from telebot import types
 from requests.adapters import HTTPAdapter
@@ -53,6 +53,12 @@ def http_session() -> requests.Session:
 
 session = http_session()
 last_search_diagnostics = {}
+
+# Telegram retries webhook deliveries when the response takes too long.
+# Keep a short-lived in-memory guard so the same update_id cannot start
+# multiple sticker-pack builds on a warm Vercel instance.
+processed_updates = {}
+PROCESSED_UPDATE_TTL = 15 * 60
 
 
 def _extract_pins(payload: dict) -> List[dict]:
@@ -688,10 +694,33 @@ def webhook():
             log.warning("Webhook received an empty/invalid Telegram update")
             return "", 200
 
-        log.info("Telegram update received: update_id=%s", update.update_id)
+        update_id = int(update.update_id)
+        now = time.time()
 
-        bot.process_new_updates([update])
-        return "", 200
+        # Drop expired entries and reject duplicate deliveries before any bot
+        # handler can run. Telegram retries the same update_id if the webhook
+        # response is not acknowledged quickly enough.
+        for old_id, seen_at in list(processed_updates.items()):
+            if now - seen_at > PROCESSED_UPDATE_TTL:
+                processed_updates.pop(old_id, None)
+
+        if update_id in processed_updates:
+            log.warning("Duplicate Telegram update ignored: update_id=%s", update_id)
+            return Response("ok\\n", status=200, mimetype="text/plain")
+
+        processed_updates[update_id] = now
+        log.info("Telegram update received: update_id=%s", update_id)
+
+        # Acknowledge Telegram immediately, then keep the Vercel Function
+        # alive while the synchronous handler performs the sticker build.
+        # Without this, a 60s+ /create job can cause Telegram to redeliver
+        # the same update and create the pack again.
+        @stream_with_context
+        def generate():
+            yield "ok\\n"
+            bot.process_new_updates([update])
+
+        return Response(generate(), status=200, mimetype="text/plain")
     except Exception:
         log.exception("webhook error")
         return "", 200
