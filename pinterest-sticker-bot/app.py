@@ -296,6 +296,16 @@ def _extract_pins_from_html(html: str, query: str) -> List[dict]:
     )
     return results[:ASSET_COUNT]
 
+PINTEREST_HTML_EXCLUDED_URL = "https://i.pinimg.com/originals/d5/3b/01/d53b014d86a6b6761bf649a0ed813c2b.png"
+
+
+def filter_excluded_pins(pins: List[Dict]) -> List[Dict]:
+    return [
+        pin for pin in pins
+        if pin.get("photo_url", "").split("?", 1)[0] != PINTEREST_HTML_EXCLUDED_URL
+    ]
+
+
 def search_pinterest(query: str, limit: int = ASSET_COUNT) -> List[Dict]:
     global last_search_diagnostics
     query = query.strip()
@@ -354,7 +364,7 @@ def search_pinterest(query: str, limit: int = ASSET_COUNT) -> List[Dict]:
             if app_version:
                 headers["X-App-Version"] = app_version.group(1)
 
-            html_pins = _extract_pins_from_html(page_response.text, query)
+            html_pins = filter_excluded_pins(_extract_pins_from_html(page_response.text, query))
             diagnostics["html_image_urls"] = len(re.findall(r'https?:/{1,2}i\.pinimg\.com/[A-Za-z0-9_./%?=&-]+', page_response.text, flags=re.I))
             diagnostics["html_images_accepted"] = len(html_pins)
             diagnostics["html_pin_links"] = len(re.findall(r'/pin/(\d+)(?:/|["?])', page_response.text))
@@ -428,7 +438,7 @@ def search_pinterest(query: str, limit: int = ASSET_COUNT) -> List[Dict]:
         if payload is None:
             break
 
-        for pin in _extract_pins(payload):
+        for pin in filter_excluded_pins(_extract_pins(payload)):
             url = pin["photo_url"]
             if url in seen:
                 diagnostics["duplicates"] += 1
