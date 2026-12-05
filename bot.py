@@ -1371,7 +1371,7 @@ def sell_all_plorts(user_id: int) -> tuple[bool, str, int]:
         row = conn.execute("SELECT new_bucks FROM users WHERE user_id=?", (user_id,)).fetchone()
         balance = int(row["new_bucks"]) if row else 0
 
-    return True, f"Продано всех плортов: {sold} шт.\\nПолучено: {total} 💵\\nНовый баланс: {balance} 💵", sold
+    return True, f"Продано всех плортов: {sold} шт.\nПолучено: {total} 💵\nНовый баланс: {balance} 💵", sold
 
 
 def send_plort_market(chat_id: int, user_id: int) -> None:
@@ -1399,7 +1399,7 @@ def send_plort_market(chat_id: int, user_id: int) -> None:
         owned = get_plort_quantity(user_id, slime_key)
         name = re.sub(r"слайм", "плорт", slimes[slime_key].get("Name", slime_key), flags=re.I)
         rows.append(f"• {name} — *{price}* 💵 {arrow} {sign}{delta}%  _(у вас: {owned})_")
-    text = ("💎 *Плорт-маркет*\nЦена зависит от редкости слайма, максимум — *350* 💵 за 1 плорт. Каждый час цена меняется на ±20%.\n\n" + "\n".join(rows) + f"\n\n⏳ Следующее изменение цен через *{minutes} мин. {seconds} сек.*\n\nПродать: `/plort золотой` или `сдать золотой`\nНесколько: `/plort золотой 3`")
+    text = ("💎 *Плорт-маркет*\nЦена зависит от редкости слайма, максимум — *350* 💵 за 1 плорт. Каждый час цена меняется на ±20%.\n\n" + "\n".join(rows) + f"\n\n⏳ Следующее изменение цен через *{minutes} мин. {seconds} сек.*\n\nПродать: `/plort золотой` или `сдать золотой`\nНесколько: `/plort золотой 3`\nВсе сразу: `/plort все`")
     bot.send_message(chat_id, text, parse_mode="Markdown")
 
 def is_market_trigger(message) -> bool:
@@ -2305,6 +2305,7 @@ def help_cmd(message):
         "• /plorts — ваша коллекция плортов.\n"
         "• /plort золотой — продать плорты выбранного слайма.\n"
         "• /plort золотой 5 — продать 5 штук.\n"
+        "• /plort все — продать все доступные плорты сразу.\\n"
         "• Также работают: «плорт», «сдать», «/сдать».\n"
         "• Цены меняются каждый час и зависят от редкости; максимум — 350 💵 за 1 плорт.\n"
         "\n"
