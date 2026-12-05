@@ -323,7 +323,6 @@ async def handle_message(message):
 
         if image_path:
             local = os.path.join(os.path.dirname(__file__), image_path)
-            local = os.path.join(os.path.dirname(os.path.dirname(__file__)), image_path)
             if os.path.isfile(local):
                 try:
                     from aiogram.types import FSInputFile
