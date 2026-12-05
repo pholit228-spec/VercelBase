@@ -59,9 +59,11 @@ def ensure_db():
                     theme TEXT,
                     pack_name TEXT,
                     sticker_limit INTEGER NOT NULL DEFAULT 120,
+                    sticker_format TEXT NOT NULL DEFAULT '0',
                     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
                 )
             """)
+            cur.execute("ALTER TABLE bot_user_settings ADD COLUMN IF NOT EXISTS sticker_format TEXT NOT NULL DEFAULT '0'")
             cur.execute("""
                 CREATE TABLE IF NOT EXISTS bot_processed_updates (
                     update_id BIGINT PRIMARY KEY,
@@ -78,25 +80,25 @@ def get_user_settings(user_id: int):
     with db_conn() as conn:
         with conn.cursor() as cur:
             cur.execute(
-                "SELECT theme, pack_name, sticker_limit FROM bot_user_settings WHERE user_id = %s",
+                "SELECT theme, pack_name, sticker_limit, sticker_format FROM bot_user_settings WHERE user_id = %s",
                 (user_id,),
             )
             row = cur.fetchone()
     if not row:
-        return None, None, 120
-    return row[0], row[1], row[2]
+        return None, None, 120, "0"
+    return row[0], row[1], row[2], row[3]
 
 
 def save_user_setting(user_id: int, field: str, value):
-    if field not in {"theme", "pack_name", "sticker_limit"}:
+    if field not in {"theme", "pack_name", "sticker_limit", "sticker_format"}:
         raise ValueError("invalid setting")
     ensure_db()
     with db_conn() as conn:
         with conn.cursor() as cur:
             cur.execute(
                 """
-                INSERT INTO bot_user_settings (user_id, theme, pack_name, sticker_limit)
-                VALUES (%s, NULL, NULL, 120)
+                INSERT INTO bot_user_settings (user_id, theme, pack_name, sticker_limit, sticker_format)
+                VALUES (%s, NULL, NULL, 120, '0')
                 ON CONFLICT (user_id) DO NOTHING
                 """,
                 (user_id,),
@@ -485,14 +487,27 @@ def download_image(url: str) -> bytes:
     return r.content
 
 
-def convert_to_webp(data: bytes) -> bytes:
-    with Image.open(io.BytesIO(data)) as image:
-        image = image.convert("RGBA")
+def convert_to_webp(data: bytes, sticker_format: str = "0") -> bytes:
+    with Image.open(io.BytesIO(data)) as source:
+        image = source.convert("RGBA")
+        if sticker_format != "0":
+            width_ratio, height_ratio = (int(part) for part in sticker_format.split(":", 1))
+            target_ratio = width_ratio / height_ratio
+            current_ratio = image.width / image.height
+            if current_ratio > target_ratio:
+                new_width = max(1, round(image.height * target_ratio))
+                left = (image.width - new_width) // 2
+                image = image.crop((left, 0, left + new_width, image.height))
+            elif current_ratio < target_ratio:
+                new_height = max(1, round(image.width / target_ratio))
+                top = (image.height - new_height) // 2
+                image = image.crop((0, top, image.width, top + new_height))
+
+        # Telegram static stickers may be rectangular; keep the selected
+        # aspect ratio and scale the longest side to 512 px.
         image.thumbnail((512, 512), Image.Resampling.LANCZOS)
-        canvas = Image.new("RGBA", (512, 512), (0, 0, 0, 0))
-        canvas.alpha_composite(image, ((512 - image.width) // 2, (512 - image.height) // 2))
         out = io.BytesIO()
-        canvas.save(out, format="WEBP", lossless=True, method=6)
+        image.save(out, format="WEBP", lossless=True, method=6)
         return out.getvalue()
 
 
@@ -555,6 +570,8 @@ def help_handler(message):
         "<code>/theme Cats</code> — тема поиска\n"
         "<code>/name Cat Pack</code> — название пака\n"
         "<code>/limit 30</code> — лимит стикеров (1–120)\n"
+        "<code>/format 1:1</code> — обрезка под формат (например, 1:1, 4:3)\n"
+        "<code>/format 0</code> — без обрезки\n"
         "<code>/create</code> — найти картинки и создать пак\n"
         "<code>/status</code> — текущие настройки\n"
         "<code>/help</code> — помощь"
@@ -605,22 +622,42 @@ def limit_handler(message):
     bot.reply_to(message, f"✅ Лимит стикеров: <b>{limit}</b>\nТеперь: <code>/create</code>")
 
 
+@bot.message_handler(commands=["format"])
+def format_handler(message):
+    value = message.text.partition(" ")[2].strip()
+    if not value:
+        bot.reply_to(message, "❌ Пример: <code>/format 1:1</code> или <code>/format 0</code>")
+        return
+    if value == "0":
+        sticker_format = "0"
+    else:
+        match = re.fullmatch(r"([1-9][0-9]{0,2}):([1-9][0-9]{0,2})", value)
+        if not match:
+            bot.reply_to(message, "❌ Формат должен быть 0 или соотношением сторон, например <code>1:1</code>, <code>4:3</code>, <code>16:9</code>.")
+            return
+        sticker_format = f"{int(match.group(1))}:{int(match.group(2))}"
+    save_user_setting(message.from_user.id, "sticker_format", sticker_format)
+    description = "без обрезки" if sticker_format == "0" else f"<b>{sticker_format}</b>"
+    bot.reply_to(message, f"✅ Формат стикеров: {description}\nТеперь: <code>/create</code>")
+
+
 @bot.message_handler(commands=["status"])
 def status_handler(message):
     uid = message.from_user.id
-    theme, title, limit = get_user_settings(uid)
+    theme, title, limit, sticker_format = get_user_settings(uid)
     bot.reply_to(
         message,
         "<b>⚙️ Настройки</b>\n\n"
         f"🔎 Тема: <b>{theme or 'не задана'}</b>\n"
         f"📦 Название: <b>{title or 'не задано'}</b>\n"
-        f"🖼 Лимит: <b>{limit}</b>",
+        f"🖼 Лимит: <b>{limit}</b>\n"
+        f"✂️ Формат: <b>{'без обрезки' if sticker_format == '0' else sticker_format}</b>",
     )
 
 
 def create_job(message):
     uid = message.from_user.id
-    theme, title, limit = get_user_settings(uid)
+    theme, title, limit, sticker_format = get_user_settings(uid)
     progress = bot.send_message(message.chat.id, f"🔎 Ищу до <b>{limit}</b> Pins по теме <b>{theme}</b>…")
 
     try:
@@ -640,7 +677,7 @@ def create_job(message):
         failed = 0
 
         def process_pin(pin):
-            return convert_to_webp(download_image(pin["photo_url"]))
+            return convert_to_webp(download_image(pin["photo_url"]), sticker_format)
 
         with ThreadPoolExecutor(max_workers=8) as pool:
             futures = {pool.submit(process_pin, pin): pin for pin in pins}
@@ -732,7 +769,7 @@ def create_job(message):
 @bot.message_handler(commands=["create"])
 def create_handler(message):
     uid = message.from_user.id
-    theme, title, limit = get_user_settings(uid)
+    theme, title, limit, sticker_format = get_user_settings(uid)
     if not theme:
         bot.reply_to(message, "❌ Сначала: <code>/theme Cats</code>")
         return
