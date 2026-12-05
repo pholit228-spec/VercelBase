@@ -1325,6 +1325,55 @@ def sell_plorts(user_id: int, slime_key: str, quantity: int) -> tuple[bool, str]
         balance = int(row["new_bucks"]) if row else 0
     return True, f"Продано: {slimes[slime_key].get('Name', slime_key)} ×{quantity}. Получено {total} 💵 ({price} 💵/шт.). Баланс: {balance} 💵."
 
+def sell_all_plorts(user_id: int) -> tuple[bool, str, int]:
+    """Продаёт все доступные плорты одним атомарным списанием."""
+    slimes = load_slimes()
+    with db() as conn:
+        rows = conn.execute(
+            "SELECT slime_key, quantity FROM plort_inventory WHERE user_id=? AND quantity>0",
+            (user_id,),
+        ).fetchall()
+
+    sales = []
+    for row in rows:
+        key = str(row["slime_key"])
+        quantity = int(row["quantity"])
+        name = str(slimes.get(key, {}).get("Name", key))
+        if key == "tarr_slime" or key.startswith("largo__") or " ларго" in name.lower():
+            continue
+        if key not in slimes or quantity < 1:
+            continue
+        price, _ = get_plort_price(key)
+        sales.append((key, quantity, price))
+
+    if not sales:
+        return False, "У вас нет плортов, которые можно продать.", 0
+
+    total = sum(quantity * price for _, quantity, price in sales)
+    sold = sum(quantity for _, quantity, _ in sales)
+    with db() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        current = {
+            str(row["slime_key"]): int(row["quantity"])
+            for row in conn.execute(
+                "SELECT slime_key, quantity FROM plort_inventory WHERE user_id=? AND quantity>0",
+                (user_id,),
+            ).fetchall()
+        }
+        if any(current.get(key, 0) < quantity for key, quantity, _ in sales):
+            return False, "Инвентарь плортов изменился. Повторите команду.", 0
+        for key, quantity, _ in sales:
+            conn.execute(
+                "UPDATE plort_inventory SET quantity=quantity-? WHERE user_id=? AND slime_key=? AND quantity>=?",
+                (quantity, user_id, key, quantity),
+            )
+        conn.execute("UPDATE users SET new_bucks=new_bucks+? WHERE user_id=?", (total, user_id))
+        row = conn.execute("SELECT new_bucks FROM users WHERE user_id=?", (user_id,)).fetchone()
+        balance = int(row["new_bucks"]) if row else 0
+
+    return True, f"Продано всех плортов: {sold} шт.\\nПолучено: {total} 💵\\nНовый баланс: {balance} 💵", sold
+
+
 def send_plort_market(chat_id: int, user_id: int) -> None:
     slimes = load_slimes()
     left = 3600 - (int(time.time()) % 3600)
@@ -1418,21 +1467,49 @@ def is_plort_trigger(message) -> bool:
 
 @bot.message_handler(func=is_plort_trigger)
 def plort_cmd(message):
-    user = message.from_user; _prep_user(user)
-    tokens = _args(message).split(); quantity = 1
-    if tokens and tokens[-1].isdigit(): quantity = int(tokens.pop())
+    user = message.from_user
+    _prep_user(user)
+    tokens = _args(message).split()
+    query = " ".join(tokens).strip()
+
+    if query.lower() in {"все", "всё", "all"}:
+        try:
+            ok, result, sold = sell_all_plorts(user.id)
+        except Exception:
+            print("[plort all] ошибка массовой продажи:", file=sys.stderr, flush=True)
+            traceback.print_exc(file=sys.stderr)
+            ok, result, sold = False, "Не удалось продать плорты. Попробуйте ещё раз.", 0
+        if ok:
+            quest_add_progress(user.id, "sell_plort", sold)
+        bot.reply_to(message, ("✅ " if ok else "❌ ") + result)
+        return
+
+    quantity = 1
+    if tokens and tokens[-1].isdigit():
+        quantity = int(tokens.pop())
     query = " ".join(tokens).strip()
     if not query:
-        bot.reply_to(message, "Использование: /plort золотой\nНесколько: /plort золотой 3\nЦены: /market"); return
+        bot.reply_to(
+            message,
+            "Использование: /plort золотой\\n"
+            "Несколько: /plort золотой 3\\n"
+            "Все сразу: /plort все\\n"
+            "Цены: /market",
+        )
+        return
+
     slimes = load_slimes()
     slime_key = find_slime_key_by_name(query, slimes)
     if not slime_key:
         slime_key = find_slime_key_by_name(re.sub(r"плорт", "", query, flags=re.I).strip(), slimes)
     if not slime_key or slime_key == "tarr_slime":
-        bot.reply_to(message, "❌ Не нашёл такой плорт. Посмотреть все: /market"); return
-    try: ok, result = sell_plorts(user.id, slime_key, quantity)
+        bot.reply_to(message, "❌ Не нашёл такой плорт. Посмотреть все: /market")
+        return
+    try:
+        ok, result = sell_plorts(user.id, slime_key, quantity)
     except Exception:
-        print("[plort] ошибка продажи:", file=sys.stderr, flush=True); traceback.print_exc(file=sys.stderr)
+        print("[plort] ошибка продажи:", file=sys.stderr, flush=True)
+        traceback.print_exc(file=sys.stderr)
         ok, result = False, "Не удалось продать плорт. Попробуйте ещё раз."
 
     if ok:
@@ -1445,7 +1522,7 @@ def plort_cmd(message):
                     bot.send_photo(
                         message.chat.id,
                         photo,
-                        caption=("✅ " if ok else "❌ ") + result,
+                        caption="✅ " + result,
                         reply_to_message_id=message.message_id,
                     )
                     try:
