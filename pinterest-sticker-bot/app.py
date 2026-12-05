@@ -503,9 +503,17 @@ def convert_to_webp(data: bytes, sticker_format: str = "0") -> bytes:
                 top = (image.height - new_height) // 2
                 image = image.crop((0, top, image.width, top + new_height))
 
-        # Telegram static stickers may be rectangular; keep the selected
-        # aspect ratio and scale the longest side to 512 px.
-        image.thumbnail((512, 512), Image.Resampling.LANCZOS)
+        # Telegram requires static stickers to have one side exactly 512 px
+        # and the other side no larger than 512 px. thumbnail() alone does not
+        # upscale small source images, so calculate the target size explicitly.
+        scale = 512 / max(image.width, image.height)
+        target_size = (
+            max(1, round(image.width * scale)),
+            max(1, round(image.height * scale)),
+        )
+        if image.size != target_size:
+            image = image.resize(target_size, Image.Resampling.LANCZOS)
+
         out = io.BytesIO()
         image.save(out, format="WEBP", lossless=True, method=6)
         return out.getvalue()
