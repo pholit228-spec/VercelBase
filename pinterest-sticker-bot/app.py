@@ -791,10 +791,6 @@ def create_handler(message):
     create_job(message)
 
 
-@bot.message_handler(func=lambda m: True)
-def unknown_handler(message):
-    bot.reply_to(message, "🤔 Не знаю такой команды. Используй /help.")
-
 
 @app.get("/")
 def health():
