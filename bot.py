@@ -4808,6 +4808,17 @@ def rp_command(message):
                     "SELECT user_id, username, first_name FROM users WHERE lower(username)=? LIMIT 1",
                     (username.lower(),),
                 ).fetchone()
+                if row is None:
+                    # В группах webhook сохраняет участников в role_members,
+                    # даже если они ещё не пользовались игровыми командами.
+                    row = conn.execute(
+                        """SELECT user_id, NULL AS username,
+                                  trim(replace(name, '(@' || ? || ')', '')) AS first_name
+                           FROM role_members
+                           WHERE lower(name) LIKE ?
+                           ORDER BY last_seen DESC LIMIT 1""",
+                        (username, "%(@" + username.lower() + ")%"),
+                    ).fetchone()
             if row:
                 class _KnownUser:
                     pass
