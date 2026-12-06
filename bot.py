@@ -834,6 +834,13 @@ def init_db() -> None:
             last_seen REAL NOT NULL DEFAULT 0,
             PRIMARY KEY (chat_id, user_id)
         );
+        CREATE TABLE IF NOT EXISTS rp_commands (
+            command TEXT PRIMARY KEY,
+            past_form TEXT NOT NULL,
+            emoji TEXT NOT NULL,
+            created_by INTEGER NOT NULL,
+            created_at REAL NOT NULL
+        );
         CREATE TABLE IF NOT EXISTS bot_meta (
             key   TEXT PRIMARY KEY,
             value TEXT NOT NULL
@@ -4712,6 +4719,127 @@ def setmsg_cmd(message):
     if stats["skipped"]:
         report += f"\n⏱ Не успел из-за лимита времени: {stats['skipped']}"
     bot.reply_to(message, report)
+
+
+def is_setrp_trigger(message) -> bool:
+    text = (getattr(message, "text", None) or "").strip()
+    return bool(re.match(r"^/setrp(?:@[A-Za-z0-9_]+)?(?:\\s|$)", text, flags=re.I))
+
+
+@bot.message_handler(func=is_setrp_trigger)
+def setrp_cmd(message):
+    if not message.from_user or message.from_user.id != ADMIN_ID:
+        return
+    parts = (message.text or "").strip().split(maxsplit=3)
+    if len(parts) != 4:
+        bot.reply_to(
+            message,
+            "Использование: /setrp КОМАНДА ПРОШЕДШАЯ_ФОРМА ЭМОДЗИ\\n"
+            "Пример: /setrp поцеловать поцеловал 😘",
+        )
+        return
+
+    command, past_form, emoji = parts[1], parts[2], parts[3]
+    command = command.lower().lstrip("/")
+    if not re.fullmatch(r"[a-zа-яё][a-zа-яё0-9_]{1,31}", command, flags=re.I):
+        bot.reply_to(message, "❌ Команда должна содержать 2–32 буквы/цифры без пробелов.")
+        return
+    if len(past_form) > 40 or len(emoji) > 16:
+        bot.reply_to(message, "❌ Слишком длинная форма или эмодзи.")
+        return
+
+    with db() as conn:
+        conn.execute(
+            """INSERT INTO rp_commands(command, past_form, emoji, created_by, created_at)
+               VALUES(?, ?, ?, ?, ?)
+               ON CONFLICT(command) DO UPDATE SET
+                   past_form=excluded.past_form,
+                   emoji=excluded.emoji,
+                   created_by=excluded.created_by,
+                   created_at=excluded.created_at""",
+            (command, past_form, emoji, message.from_user.id, time.time()),
+        )
+    bot.reply_to(message, f"✅ РП-команда /{command} сохранена: {emoji} | НИК1 {past_form} НИК2")
+
+
+def is_rp_command_trigger(message) -> bool:
+    text = (getattr(message, "text", None) or "").strip()
+    if not text.startswith("/"):
+        return False
+    first = text.split(maxsplit=1)[0].split("@", 1)[0].lower().lstrip("/")
+    if not first or first == "setrp":
+        return False
+    try:
+        with db() as conn:
+            return conn.execute(
+                "SELECT 1 FROM rp_commands WHERE command=?",
+                (first,),
+            ).fetchone() is not None
+    except Exception:
+        traceback.print_exc(file=sys.stderr)
+        return False
+
+
+@bot.message_handler(func=is_rp_command_trigger)
+def rp_command(message):
+    text = (message.text or "").strip()
+    tokens = text.split(maxsplit=1)
+    command_token = tokens[0].split("@", 1)[0].lower().lstrip("/")
+    rest = tokens[1] if len(tokens) > 1 else ""
+
+    with db() as conn:
+        rp = conn.execute(
+            "SELECT past_form, emoji FROM rp_commands WHERE command=?",
+            (command_token,),
+        ).fetchone()
+    if not rp:
+        return
+
+    target = None
+    if getattr(message, "reply_to_message", None):
+        target = getattr(message.reply_to_message, "from_user", None)
+
+    mention_match = re.search(r"(?<!\\S)@([A-Za-z0-9_]{5,32})", rest)
+    if target is None and mention_match:
+        username = mention_match.group(1)
+        try:
+            with db() as conn:
+                row = conn.execute(
+                    "SELECT user_id, username, first_name FROM users WHERE lower(username)=? LIMIT 1",
+                    (username.lower(),),
+                ).fetchone()
+            if row:
+                class _KnownUser:
+                    pass
+                target = _KnownUser()
+                target.id = int(row["user_id"])
+                target.username = row["username"] or username
+                target.first_name = row["first_name"] or ("@" + username)
+                target.last_name = None
+            else:
+                chat = bot.get_chat("@" + username)
+                target = getattr(chat, "user", None) or chat
+        except Exception:
+            target = None
+
+    if target is None or not getattr(target, "id", None):
+        bot.reply_to(
+            message,
+            f"Укажите пользователя ответом на его сообщение или через @username.\\n"
+            f"Пример: /{command_token} @username",
+        )
+        return
+
+    actor_name = _role_member_name(message.from_user)
+    target_name = _role_member_name(target)
+    # Упоминание адресата не должно попадать в реплику.
+    if mention_match:
+        rest = (rest[:mention_match.start()] + rest[mention_match.end():]).strip()
+    phrase = rest.strip()
+    result = f"{rp['emoji']} | {actor_name} {rp['past_form']} {target_name}"
+    if phrase:
+        result += f"\\n💬 С репликой: «{phrase}»"
+    bot.reply_to(message, result)
 
 
 def _role_member_name(user) -> str:
