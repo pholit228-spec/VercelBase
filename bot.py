@@ -4723,7 +4723,7 @@ def setmsg_cmd(message):
 
 def is_setrp_trigger(message) -> bool:
     text = (getattr(message, "text", None) or "").strip()
-    return bool(re.match(r"^/setrp(?:@[A-Za-z0-9_]+)?(?:\\s|$)", text, flags=re.I))
+    return bool(re.match(r"^/setrp(?:@[A-Za-z0-9_]+)?(?:\s|$)", text, flags=re.I))
 
 
 @bot.message_handler(func=is_setrp_trigger)
@@ -4734,7 +4734,7 @@ def setrp_cmd(message):
     if len(parts) != 4:
         bot.reply_to(
             message,
-            "Использование: /setrp КОМАНДА ПРОШЕДШАЯ_ФОРМА ЭМОДЗИ\\n"
+            "Использование: /setrp КОМАНДА ПРОШЕДШАЯ_ФОРМА ЭМОДЗИ\n"
             "Пример: /setrp поцеловать поцеловал 😘",
         )
         return
@@ -4799,7 +4799,7 @@ def rp_command(message):
     if getattr(message, "reply_to_message", None):
         target = getattr(message.reply_to_message, "from_user", None)
 
-    mention_match = re.search(r"(?<!\\S)@([A-Za-z0-9_]{5,32})", rest)
+    mention_match = re.search(r"(?<!\S)@([A-Za-z0-9_]{5,32})", rest)
     if target is None and mention_match:
         username = mention_match.group(1)
         try:
@@ -4825,7 +4825,7 @@ def rp_command(message):
     if target is None or not getattr(target, "id", None):
         bot.reply_to(
             message,
-            f"Укажите пользователя ответом на его сообщение или через @username.\\n"
+            f"Укажите пользователя ответом на его сообщение или через @username.\n"
             f"Пример: /{command_token} @username",
         )
         return
@@ -4838,7 +4838,7 @@ def rp_command(message):
     phrase = rest.strip()
     result = f"{rp['emoji']} | {actor_name} {rp['past_form']} {target_name}"
     if phrase:
-        result += f"\\n💬 С репликой: «{phrase}»"
+        result += f"\n💬 С репликой: «{phrase}»"
     bot.reply_to(message, result)
 
 
