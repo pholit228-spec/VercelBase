@@ -878,8 +878,6 @@ async def webhook():
             return "", 200
 
         update_id = int(update.update_id)
-        now = time.time()
-
         # Drop expired entries and reject duplicate deliveries before any bot
         # handler can run. Telegram retries the same update_id if the webhook
         # response is not acknowledged quickly enough.
