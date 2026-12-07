@@ -1,3 +1,4 @@
+import asyncio
 import io
 import json
 import logging
@@ -10,8 +11,9 @@ from typing import Dict, List
 
 import requests
 from PIL import Image
-from flask import Flask, request, abort, Response, stream_with_context
+from flask import Flask, request, abort, Response
 import telebot
+from telebot.async_telebot import AsyncTeleBot
 from telebot import types
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
@@ -28,7 +30,7 @@ PINTEREST_PAGE_SIZE = 50
 REQUEST_TIMEOUT = 10
 MAX_RETRIES = 3
 
-bot = telebot.TeleBot(BOT_TOKEN, parse_mode="HTML", threaded=False)
+bot = AsyncTeleBot(BOT_TOKEN, parse_mode="HTML")
 app = Flask(__name__)
 executor = ThreadPoolExecutor(max_workers=4)
 
@@ -527,8 +529,9 @@ def input_sticker(data: bytes, index: int) -> types.InputSticker:
     )
 
 
-def pack_short_name(title: str, user_id: int) -> str:
-    username = re.sub(r"[^A-Za-z0-9_]", "", (bot.get_me().username or "bot")).lower() or "bot"
+async def pack_short_name(title: str, user_id: int) -> str:
+    me = await bot.get_me()
+    username = re.sub(r"[^A-Za-z0-9_]", "", (me.username or "bot")).lower() or "bot"
     base = re.sub(r"_+", "_", re.sub(r"[^A-Za-z0-9]+", "_", title)).strip("_").lower()
     if not base or not base[0].isalpha():
         base = "pinterest"
@@ -540,7 +543,7 @@ def pack_short_name(title: str, user_id: int) -> str:
     return unique + suffix
 
 
-def create_sticker_pack(owner_user_id: int, title: str, images: List[bytes]) -> str:
+async def create_sticker_pack(owner_user_id: int, title: str, images: List[bytes]) -> str:
     if not images:
         raise ValueError("No stickers were generated")
 
@@ -548,10 +551,10 @@ def create_sticker_pack(owner_user_id: int, title: str, images: List[bytes]) -> 
     # bot.id, or any PostgreSQL/internal ID. The created sticker set is
     # owned by this Telegram user.
     owner_user_id = int(owner_user_id)
-    short_name = pack_short_name(title, owner_user_id)
+    short_name = await pack_short_name(title, owner_user_id)
     log.info("Creating sticker pack %r for Telegram user_id=%s", title, owner_user_id)
 
-    bot.create_new_sticker_set(
+    await bot.create_new_sticker_set(
         user_id=owner_user_id,
         name=short_name,
         title=title[:64],
@@ -559,7 +562,7 @@ def create_sticker_pack(owner_user_id: int, title: str, images: List[bytes]) -> 
         sticker_type="regular",
     )
     for i, data in enumerate(images[1:], 2):
-        bot.add_sticker_to_set(
+        await bot.add_sticker_to_set(
             user_id=owner_user_id,
             name=short_name,
             sticker=input_sticker(data, i),
@@ -569,8 +572,8 @@ def create_sticker_pack(owner_user_id: int, title: str, images: List[bytes]) -> 
 
 
 @bot.message_handler(commands=["start", "help"])
-def help_handler(message):
-    bot.reply_to(
+async def help_handler(message):
+    await bot.reply_to(
         message,
         "<b>🖼 Pinterest Sticker Bot</b>\n\n"
         "Найду картинки на Pinterest и соберу из них Telegram-стикерпак.\n\n"
@@ -587,7 +590,7 @@ def help_handler(message):
 
 
 @bot.message_handler(commands=["theme"])
-def theme_handler(message):
+async def theme_handler(message):
     theme = message.text.partition(" ")[2].strip()
     if not theme:
         bot.reply_to(message, "❌ Пример: <code>/theme Minecraft</code>")
@@ -595,12 +598,12 @@ def theme_handler(message):
     if len(theme) > 200:
         bot.reply_to(message, "❌ Тема слишком длинная: максимум 200 символов.")
         return
-    save_user_setting(message.from_user.id, "theme", theme)
+    await asyncio.to_thread(save_user_setting, message.from_user.id, "theme", theme)
     bot.reply_to(message, f"✅ Тема: <b>{theme}</b>\nТеперь: <code>/name My Pack</code>")
 
 
 @bot.message_handler(commands=["name"])
-def name_handler(message):
+async def name_handler(message):
     name = message.text.partition(" ")[2].strip()
     if not name:
         bot.reply_to(message, "❌ Пример: <code>/name Cat Pack</code>")
@@ -613,7 +616,7 @@ def name_handler(message):
 
 
 @bot.message_handler(commands=["limit"])
-def limit_handler(message):
+async def limit_handler(message):
     value = message.text.partition(" ")[2].strip()
     if not value:
         bot.reply_to(message, "❌ Пример: <code>/limit 30</code>\nДиапазон: 1–120")
@@ -631,7 +634,7 @@ def limit_handler(message):
 
 
 @bot.message_handler(commands=["format"])
-def format_handler(message):
+async def format_handler(message):
     value = message.text.partition(" ")[2].strip()
     if not value:
         bot.reply_to(message, "❌ Пример: <code>/format 1:1</code> или <code>/format 0</code>")
@@ -650,9 +653,9 @@ def format_handler(message):
 
 
 @bot.message_handler(commands=["status"])
-def status_handler(message):
+async def status_handler(message):
     uid = message.from_user.id
-    theme, title, limit, sticker_format = get_user_settings(uid)
+    theme, title, limit, sticker_format = await asyncio.to_thread(get_user_settings, uid)
     bot.reply_to(
         message,
         "<b>⚙️ Настройки</b>\n\n"
@@ -663,68 +666,73 @@ def status_handler(message):
     )
 
 
-def create_job(message):
+async def prepare_images(theme: str, limit: int, sticker_format: str):
+    pins = await asyncio.to_thread(search_pinterest, theme, limit)
+    diagnostics = dict(last_search_diagnostics or {})
+    if not pins:
+        return pins, diagnostics, [], 0
+
+    def process_pin(pin):
+        return convert_to_webp(download_image(pin["photo_url"]), sticker_format)
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        futures = {pool.submit(process_pin, pin): pin for pin in pins}
+        images = []
+        failed = 0
+        for future in as_completed(futures):
+            pin = futures[future]
+            try:
+                images.append(future.result())
+            except Exception as exc:
+                failed += 1
+                log.warning("Pin %s failed: %s", pin.get("id"), exc)
+    return pins, diagnostics, images, failed
+
+
+async def create_job(message):
     uid = message.from_user.id
-    theme, title, limit, sticker_format = get_user_settings(uid)
-    progress = bot.send_message(message.chat.id, f"🔎 Ищу до <b>{limit}</b> Pins по теме <b>{theme}</b>…")
+    theme, title, limit, sticker_format = await asyncio.to_thread(get_user_settings, uid)
+    progress = await bot.send_message(
+        message.chat.id,
+        f"🔎 Ищу до <b>{limit}</b> Pins по теме <b>{theme}</b>…",
+    )
 
     try:
-        pins = search_pinterest(theme, limit)
+        pins, d, images, failed = await prepare_images(theme, limit, sticker_format)
         if not pins:
-            bot.edit_message_text("❌ Pinterest не вернул изображения. Попробуй другую тему.", message.chat.id, progress.message_id)
+            await bot.edit_message_text(
+                "❌ Pinterest не вернул изображения. Попробуй другую тему.",
+                message.chat.id,
+                progress.message_id,
+            )
             return
 
-        d = dict(last_search_diagnostics or {})
-        bot.edit_message_text(
-            f"📌 Найдено <b>{len(pins)}</b> из <b>{limit}</b>. Скачиваю и конвертирую…",
+        await bot.edit_message_text(
+            f"📌 Найдено <b>{len(pins)}</b> из <b>{limit}</b>. "
+            "Скачиваю и конвертирую…",
             message.chat.id,
             progress.message_id,
         )
-
-        images = []
-        failed = 0
-
-        def process_pin(pin):
-            return convert_to_webp(download_image(pin["photo_url"]), sticker_format)
-
-        with ThreadPoolExecutor(max_workers=8) as pool:
-            futures = {pool.submit(process_pin, pin): pin for pin in pins}
-            done = 0
-            for future in as_completed(futures):
-                pin = futures[future]
-                done += 1
-                try:
-                    images.append(future.result())
-                except Exception as e:
-                    failed += 1
-                    log.warning("Pin %s failed: %s", pin.get("id"), e)
-
-                if done % 10 == 0 or done == len(pins):
-                    try:
-                        bot.edit_message_text(
-                            f"📥 Обработка: <b>{done}/{len(pins)}</b>\n🖼 Готово: <b>{len(images)}</b>",
-                            message.chat.id,
-                            progress.message_id,
-                        )
-                    except Exception:
-                        pass
-
         if not images:
             raise RuntimeError("Ни одного изображения не удалось скачать.")
-        bot.edit_message_text(
+
+        await bot.edit_message_text(
             f"📦 Создаю <b>{title}</b>…\n🖼 Стикеров: <b>{len(images)}</b>",
             message.chat.id,
             progress.message_id,
         )
-        # message.from_user.id is the actual Telegram account that owns
-        # the sticker set. Keep this separate from message.chat.id.
-        owner_user_id = int(message.from_user.id)
-        short_name = create_sticker_pack(owner_user_id, title, images)
+        short_name = await create_sticker_pack(int(uid), title, images)
         url = f"https://t.me/addstickers/{short_name}"
         extra = f"\nℹ️ Не обработано: {failed}" if failed else ""
         diag = ""
+
         if len(images) < limit:
-            if len(pins) < limit and d.get("html_pin_links", 0) == 0 and d.get("html_image_urls", 0) == 0 and d.get("resource_new_images", 0) == 0:
+            if (
+                len(pins) < limit
+                and d.get("html_pin_links", 0) == 0
+                and d.get("html_image_urls", 0) == 0
+                and d.get("resource_new_images", 0) == 0
+            ):
                 why = "Pinterest не отдал извлекаемые Pin-ссылки или URL картинок."
             elif len(pins) >= limit and len(images) < limit:
                 why = "Pinterest нашёл достаточно картинок, но часть не скачалась или не прошла конвертацию."
@@ -732,11 +740,15 @@ def create_job(message):
                 why = "Pinterest отдал только одну уникальную картинку; остальные результаты не были доступны или совпали."
             else:
                 why = "Часть результатов оказалась недоступна, повторялась или не прошла конвертацию."
+
             selected_lines = []
             for item in d.get("selected", [])[:3]:
                 path_part = urllib.parse.urlparse(item.get("url", "")).path.rsplit("/", 1)[-1]
                 label = item.get("id") or path_part or "ID не найден"
-                selected_lines.append(f"• {item.get('source', 'Pinterest')}: <code>{label}</code>")
+                selected_lines.append(
+                    f"• {item.get('source', 'Pinterest')}: <code>{label}</code>"
+                )
+
             diag = (
                 "\n\n<b>🔬 Почему получился такой результат</b>\n"
                 f"📌 <b>Результат поиска</b>\n"
@@ -756,7 +768,8 @@ def create_job(message):
             )
             if selected_lines:
                 diag += "\nВыбранные результаты:\n" + "\n".join(selected_lines)
-        bot.edit_message_text(
+
+        await bot.edit_message_text(
             f"🎉 <b>Готово!</b>\n\n"
             f"📦 <b>{title}</b>\n🖼 Стикеров: <b>{len(images)}</b>\n"
             f"🔎 Тема: <b>{theme}</b>{extra}\n\n"
@@ -765,30 +778,37 @@ def create_job(message):
             progress.message_id,
             disable_web_page_preview=True,
         )
-    except Exception as e:
+    except Exception as exc:
         log.exception("create failed")
-        error = str(e)[:1800]
+        error = str(exc)[:1800]
         try:
-            bot.edit_message_text(f"❌ <b>Не удалось создать пак.</b>\n\n<code>{error}</code>", message.chat.id, progress.message_id)
+            await bot.edit_message_text(
+                f"❌ <b>Не удалось создать пак.</b>\n\n<code>{error}</code>",
+                message.chat.id,
+                progress.message_id,
+            )
         except Exception:
-            bot.send_message(message.chat.id, f"❌ Ошибка создания пака: <code>{error}</code>")
+            await bot.send_message(
+                message.chat.id,
+                f"❌ Ошибка создания пака: <code>{error}</code>",
+            )
 
 
 @bot.message_handler(commands=["create"])
-def create_handler(message):
+async def create_handler(message):
     uid = message.from_user.id
-    theme, title, limit, sticker_format = get_user_settings(uid)
+    theme, title, limit, sticker_format = await asyncio.to_thread(get_user_settings, uid)
     if not theme:
-        bot.reply_to(message, "❌ Сначала: <code>/theme Cats</code>")
+        await bot.reply_to(message, "❌ Сначала: <code>/theme Cats</code>")
         return
     if not title:
-        bot.reply_to(message, "❌ Сначала: <code>/name Cat Pack</code>")
+        await bot.reply_to(message, "❌ Сначала: <code>/name Cat Pack</code>")
         return
-    # Do the job inside this Vercel invocation. A detached ThreadPoolExecutor
-    # is not reliable on serverless: Vercel can freeze the instance as soon as
-    # the webhook response is returned, which made /create appear to hang.
-    bot.send_message(message.chat.id, "⏳ Запустил сборку пака. Pinterest уже ищет картинки…")
-    create_job(message)
+    await bot.send_message(
+        message.chat.id,
+        "⏳ Запустил сборку пака. Pinterest уже ищет картинки…",
+    )
+    await create_job(message)
 
 
 
@@ -843,7 +863,7 @@ def register_webhook_endpoint():
 
 
 @app.post("/api/webhook")
-def webhook():
+async def webhook():
     if WEBHOOK_SECRET:
         supplied = request.headers.get("X-Telegram-Bot-Api-Secret-Token", "")
         if supplied != WEBHOOK_SECRET:
@@ -863,22 +883,16 @@ def webhook():
         # Drop expired entries and reject duplicate deliveries before any bot
         # handler can run. Telegram retries the same update_id if the webhook
         # response is not acknowledged quickly enough.
-        purge_old_updates()
-        if not claim_update(update_id):
+        await asyncio.to_thread(purge_old_updates)
+        if not await asyncio.to_thread(claim_update, update_id):
             log.warning("Duplicate Telegram update ignored: update_id=%s", update_id)
             return Response("ok\n", status=200, mimetype="text/plain")
         log.info("Telegram update received: update_id=%s", update_id)
 
-        # Acknowledge Telegram immediately, then keep the Vercel Function
-        # alive while the synchronous handler performs the sticker build.
-        # Without this, a 60s+ /create job can cause Telegram to redeliver
-        # the same update and create the pack again.
-        @stream_with_context
-        def generate():
-            yield "ok\n"
-            bot.process_new_updates([update])
-
-        return Response(generate(), status=200, mimetype="text/plain")
+        # AsyncTeleBot awaits each async handler. Long Pinterest/image work
+        # runs in worker threads, so this request's event loop stays responsive.
+        await bot.process_new_updates([update])
+        return Response("ok\\n", status=200, mimetype="text/plain")
     except Exception:
         log.exception("webhook error")
         return "", 200
