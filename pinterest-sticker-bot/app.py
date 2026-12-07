@@ -593,70 +593,70 @@ async def help_handler(message):
 async def theme_handler(message):
     theme = message.text.partition(" ")[2].strip()
     if not theme:
-        bot.reply_to(message, "❌ Пример: <code>/theme Minecraft</code>")
+        await bot.reply_to(message, "❌ Пример: <code>/theme Minecraft</code>")
         return
     if len(theme) > 200:
-        bot.reply_to(message, "❌ Тема слишком длинная: максимум 200 символов.")
+        await bot.reply_to(message, "❌ Тема слишком длинная: максимум 200 символов.")
         return
     await asyncio.to_thread(save_user_setting, message.from_user.id, "theme", theme)
-    bot.reply_to(message, f"✅ Тема: <b>{theme}</b>\nТеперь: <code>/name My Pack</code>")
+    await bot.reply_to(message, f"✅ Тема: <b>{theme}</b>\nТеперь: <code>/name My Pack</code>")
 
 
 @bot.message_handler(commands=["name"])
 async def name_handler(message):
     name = message.text.partition(" ")[2].strip()
     if not name:
-        bot.reply_to(message, "❌ Пример: <code>/name Cat Pack</code>")
+        await bot.reply_to(message, "❌ Пример: <code>/name Cat Pack</code>")
         return
     if len(name) > 64:
-        bot.reply_to(message, "❌ Название пака максимум 64 символа.")
+        await bot.reply_to(message, "❌ Название пака максимум 64 символа.")
         return
-    save_user_setting(message.from_user.id, "pack_name", name)
-    bot.reply_to(message, f"✅ Название сохранено: <b>{name}</b>\nТеперь: <code>/create</code>")
+    await asyncio.to_thread(save_user_setting, message.from_user.id, "pack_name", name)
+    await bot.reply_to(message, f"✅ Название сохранено: <b>{name}</b>\nТеперь: <code>/create</code>")
 
 
 @bot.message_handler(commands=["limit"])
 async def limit_handler(message):
     value = message.text.partition(" ")[2].strip()
     if not value:
-        bot.reply_to(message, "❌ Пример: <code>/limit 30</code>\nДиапазон: 1–120")
+        await bot.reply_to(message, "❌ Пример: <code>/limit 30</code>\nДиапазон: 1–120")
         return
     try:
         limit = int(value)
     except ValueError:
-        bot.reply_to(message, "❌ Лимит должен быть целым числом от 1 до 120.")
+        await bot.reply_to(message, "❌ Лимит должен быть целым числом от 1 до 120.")
         return
     if not 1 <= limit <= ASSET_COUNT:
-        bot.reply_to(message, f"❌ Лимит должен быть от 1 до {ASSET_COUNT}.")
+        await bot.reply_to(message, f"❌ Лимит должен быть от 1 до {ASSET_COUNT}.")
         return
-    save_user_setting(message.from_user.id, "sticker_limit", limit)
-    bot.reply_to(message, f"✅ Лимит стикеров: <b>{limit}</b>\nТеперь: <code>/create</code>")
+    await asyncio.to_thread(save_user_setting, message.from_user.id, "sticker_limit", limit)
+    await bot.reply_to(message, f"✅ Лимит стикеров: <b>{limit}</b>\nТеперь: <code>/create</code>")
 
 
 @bot.message_handler(commands=["format"])
 async def format_handler(message):
     value = message.text.partition(" ")[2].strip()
     if not value:
-        bot.reply_to(message, "❌ Пример: <code>/format 1:1</code> или <code>/format 0</code>")
+        await bot.reply_to(message, "❌ Пример: <code>/format 1:1</code> или <code>/format 0</code>")
         return
     if value == "0":
         sticker_format = "0"
     else:
         match = re.fullmatch(r"([1-9][0-9]{0,2}):([1-9][0-9]{0,2})", value)
         if not match:
-            bot.reply_to(message, "❌ Формат должен быть 0 или соотношением сторон, например <code>1:1</code>, <code>4:3</code>, <code>16:9</code>.")
+            await bot.reply_to(message, "❌ Формат должен быть 0 или соотношением сторон, например <code>1:1</code>, <code>4:3</code>, <code>16:9</code>.")
             return
         sticker_format = f"{int(match.group(1))}:{int(match.group(2))}"
-    save_user_setting(message.from_user.id, "sticker_format", sticker_format)
+    await asyncio.to_thread(save_user_setting, message.from_user.id, "sticker_format", sticker_format)
     description = "без обрезки" if sticker_format == "0" else f"<b>{sticker_format}</b>"
-    bot.reply_to(message, f"✅ Формат стикеров: {description}\nТеперь: <code>/create</code>")
+    await bot.reply_to(message, f"✅ Формат стикеров: {description}\nТеперь: <code>/create</code>")
 
 
 @bot.message_handler(commands=["status"])
 async def status_handler(message):
     uid = message.from_user.id
     theme, title, limit, sticker_format = await asyncio.to_thread(get_user_settings, uid)
-    bot.reply_to(
+    await bot.reply_to(
         message,
         "<b>⚙️ Настройки</b>\n\n"
         f"🔎 Тема: <b>{theme or 'не задана'}</b>\n"
