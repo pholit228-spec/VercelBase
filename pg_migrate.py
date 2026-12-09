@@ -6,7 +6,7 @@ from pg_backend import connect
 
 TABLES = [
     "users", "collections", "cooldowns", "secret_styles", "slime_instances",
-    "food_meta", "food_inventory", "grounds", "chats", "role_members",
+    "food_meta", "food_inventory", "grounds", "chats", "role_members", "rp_commands",
     "bot_meta", "promo_codes", "promo_activations", "plort_inventory",
     "plort_market", "quests"
 ]
@@ -327,6 +327,52 @@ def migrate_once():
             "CREATE TABLE IF NOT EXISTS bot_migration_meta "
             "(key TEXT PRIMARY KEY, value TEXT NOT NULL)"
         )
+
+        # RP commands are live Neon data too. Earlier migrations omitted this
+        # table, so create it additively before legacy handlers query it.
+        # CREATE IF NOT EXISTS never drops or replaces existing RP data.
+        pg.execute("""
+            CREATE TABLE IF NOT EXISTS rp_commands (
+                command TEXT PRIMARY KEY,
+                past_form TEXT NOT NULL,
+                emoji TEXT NOT NULL,
+                created_by BIGINT NOT NULL,
+                created_at DOUBLE PRECISION NOT NULL
+            )
+        """)
+
+        # If the bundled SQLite seed already had RP commands, import them once
+        # without overwriting anything that may already exist in Neon.
+        if not pg.execute(
+            "SELECT value FROM bot_migration_meta WHERE key='rp_commands_v1'"
+        ).fetchone():
+            db_path = Path(__file__).with_name("database.db")
+            if db_path.exists():
+                original_connect = getattr(sqlite3, "_original_connect", None) or sqlite3.connect
+                src = original_connect(f"file:{db_path}?mode=ro&immutable=1", uri=True)
+                try:
+                    has_rp = src.execute(
+                        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='rp_commands'"
+                    ).fetchone()
+                    if has_rp:
+                        rows = src.execute(
+                            "SELECT command, past_form, emoji, created_by, created_at FROM rp_commands"
+                        ).fetchall()
+                        if rows:
+                            cur = pg._conn.cursor()
+                            cur.executemany(
+                                "INSERT INTO rp_commands (command, past_form, emoji, created_by, created_at) "
+                                "VALUES (%s, %s, %s, %s, %s) ON CONFLICT (command) DO NOTHING",
+                                [tuple(row) for row in rows],
+                            )
+                            cur.close()
+                finally:
+                    src.close()
+            pg.execute(
+                "INSERT INTO bot_migration_meta(key,value) VALUES('rp_commands_v1','done') "
+                "ON CONFLICT (key) DO NOTHING"
+            )
+            pg.commit()
 
         if pg.execute(
             "SELECT value FROM bot_migration_meta WHERE key='sqlite_bundle_v1'"
