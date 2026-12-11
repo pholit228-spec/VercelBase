@@ -341,6 +341,21 @@ def migrate_once():
             )
         """)
 
+        # User and chat mutes are stored in Neon as well. The Vercel entrypoint
+        # intentionally skips the legacy startup(), so this table must be
+        # provisioned by the PostgreSQL migration. IF NOT EXISTS preserves
+        # every existing mute record and never replaces the table.
+        pg.execute("""
+            CREATE TABLE IF NOT EXISTS mutes (
+                target_type TEXT NOT NULL,
+                target_id BIGINT NOT NULL,
+                expires_at DOUBLE PRECISION NOT NULL,
+                created_by BIGINT NOT NULL,
+                created_at DOUBLE PRECISION NOT NULL,
+                PRIMARY KEY (target_type, target_id)
+            )
+        """)
+
         # If the bundled SQLite seed already had RP commands, import them once
         # without overwriting anything that may already exist in Neon.
         if not pg.execute(
