@@ -841,6 +841,14 @@ def init_db() -> None:
             created_by INTEGER NOT NULL,
             created_at REAL NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS mutes (
+            target_type TEXT NOT NULL,
+            target_id INTEGER NOT NULL,
+            expires_at REAL NOT NULL,
+            created_by INTEGER NOT NULL,
+            created_at REAL NOT NULL,
+            PRIMARY KEY (target_type, target_id)
+        );
         CREATE TABLE IF NOT EXISTS bot_meta (
             key   TEXT PRIMARY KEY,
             value TEXT NOT NULL
@@ -1413,6 +1421,235 @@ def is_market_trigger(message) -> bool:
     if not message.text: return False
     first = message.text.strip().lower().split(maxsplit=1)[0].split("@", 1)[0]
     return first in {"/market", "маркет", "плортмаркет", "плорт-маркет"}
+
+def _get_active_mute(target_type: str, target_id: int):
+    now = time.time()
+    with db() as conn:
+        row = conn.execute(
+            "SELECT expires_at FROM mutes WHERE target_type=? AND target_id=? AND expires_at>?",
+            (target_type, int(target_id), now),
+        ).fetchone()
+    return float(row["expires_at"]) if row else None
+
+
+def _format_mute_time(seconds: float) -> str:
+    seconds = max(1, int(round(seconds)))
+    minutes, secs = divmod(seconds, 60)
+    hours, minutes = divmod(minutes, 60)
+    parts = []
+    if hours:
+        parts.append(f"{hours} ч.")
+    if minutes:
+        parts.append(f"{minutes} мин.")
+    if secs or not parts:
+        parts.append(f"{secs} сек.")
+    return " ".join(parts)
+
+
+def _mute_notice(message, text: str) -> None:
+    try:
+        if getattr(message.chat, "type", "") == "channel":
+            bot.send_message(message.chat.id, text)
+        else:
+            bot.reply_to(message, text)
+    except Exception as e:
+        print(f"[mute] не удалось отправить уведомление: {type(e).__name__}", flush=True)
+
+
+def _is_message_muted(message) -> bool:
+    user = getattr(message, "from_user", None)
+    # Администратор всегда сохраняет доступ к управлению ботом.
+    if user is not None and int(user.id) == ADMIN_ID:
+        return False
+
+    now = time.time()
+    if user is not None:
+        expires = _get_active_mute("user", int(user.id))
+        if expires:
+            _mute_notice(
+                message,
+                f"🔇 У вас действует мут ещё {_format_mute_time(expires - now)}. "
+                "Использование бота временно ограничено.",
+            )
+            return True
+
+    chat = getattr(message, "chat", None)
+    if chat is not None and getattr(chat, "type", "") in ("group", "supergroup", "channel"):
+        expires = _get_active_mute("chat", int(chat.id))
+        if expires:
+            _mute_notice(
+                message,
+                f"🔇 В этом чате действует мут ещё {_format_mute_time(expires - now)}. "
+                "Бот временно не принимает сообщения и команды.",
+            )
+            return True
+    return False
+
+
+@bot.message_handler(
+    content_types=[
+        "text", "audio", "document", "photo", "sticker", "video",
+        "video_note", "voice", "location", "contact", "venue",
+        "animation", "game", "poll", "dice", "web_app_data",
+    ],
+    func=_is_message_muted,
+)
+def mute_message_guard(message):
+    # Этот обработчик регистрируется раньше игровых команд и останавливает
+    # дальнейшую обработку сообщения, если действует пользовательский/чатовый мут.
+    return
+
+
+def _is_channel_post_muted(message) -> bool:
+    expires = _get_active_mute("chat", int(message.chat.id))
+    if not expires:
+        return False
+    _mute_notice(
+        message,
+        f"🔇 В этом канале действует мут ещё {_format_mute_time(expires - time.time())}. "
+        "Бот временно не принимает сообщения и команды.",
+    )
+    return True
+
+
+@bot.channel_post_handler(func=_is_channel_post_muted)
+def mute_channel_post_guard(message):
+    return
+
+
+def _is_callback_muted(call) -> bool:
+    user = getattr(call, "from_user", None)
+    if user is not None and int(user.id) == ADMIN_ID:
+        return False
+    now = time.time()
+    expires = _get_active_mute("user", int(user.id)) if user is not None else None
+    reason = (
+        f"У вас действует мут ещё {_format_mute_time(expires - now)}."
+        if expires else None
+    )
+    message = getattr(call, "message", None)
+    if not reason and message is not None:
+        chat = getattr(message, "chat", None)
+        if chat is not None and getattr(chat, "type", "") in ("group", "supergroup", "channel"):
+            chat_expires = _get_active_mute("chat", int(chat.id))
+            if chat_expires:
+                reason = f"В этом чате действует мут ещё {_format_mute_time(chat_expires - now)}."
+    if not reason:
+        return False
+    try:
+        bot.answer_callback_query(call.id, text="🔇 " + reason, show_alert=True)
+    except Exception:
+        pass
+    return True
+
+
+@bot.callback_query_handler(func=_is_callback_muted)
+def mute_callback_guard(call):
+    return
+
+
+def is_setmute_trigger(message) -> bool:
+    text = (getattr(message, "text", None) or "").strip()
+    return bool(re.match(r"^/setmute(?:@[A-Za-z0-9_]+)?(?:\\s|$)", text, flags=re.I))
+
+
+def _resolve_setmute_target(target: str):
+    # ID=... однозначно означает группу/канал.
+    if target.upper().startswith("ID="):
+        raw_id = target[3:]
+        if not re.fullmatch(r"-?\\d+", raw_id):
+            raise ValueError("После ID= укажите числовой ID группы или канала.")
+        chat_id = int(raw_id)
+        try:
+            chat = bot.get_chat(chat_id)
+        except Exception as e:
+            raise ValueError(
+                "Не удалось получить этот чат. Проверьте ID и убедитесь, что бот добавлен в группу/канал."
+            ) from e
+        if getattr(chat, "type", "") not in ("group", "supergroup", "channel"):
+            raise ValueError("ID= предназначен только для групп и каналов.")
+        return "chat", chat_id, (getattr(chat, "title", None) or str(chat_id))
+
+    if target.startswith("@"):
+        username = target[1:].strip().lower()
+        if not re.fullmatch(r"[a-z0-9_]{5,32}", username):
+            raise ValueError("Некорректный @username.")
+        with db() as conn:
+            row = conn.execute(
+                "SELECT user_id, first_name FROM users WHERE lower(username)=? LIMIT 1",
+                (username,),
+            ).fetchone()
+            if row:
+                return "user", int(row["user_id"]), (row["first_name"] or ("@" + username))
+            row = conn.execute(
+                """SELECT user_id, name FROM role_members
+                   WHERE lower(name) LIKE ? ORDER BY last_seen DESC LIMIT 1""",
+                ("%(@" + username + ")%",),
+            ).fetchone()
+            if row:
+                return "user", int(row["user_id"]), (row["name"] or ("@" + username))
+        # Telegram позволяет получить публичные группы/каналы по username.
+        try:
+            chat = bot.get_chat("@" + username)
+        except Exception as e:
+            raise ValueError(
+                "Пользователь не найден в базе. Он должен написать боту или появиться в группе, "
+                "где бот сохраняет участников. Для публичной группы/канала укажите её @username."
+            ) from e
+        chat_type = getattr(chat, "type", "")
+        if chat_type in ("group", "supergroup", "channel"):
+            return "chat", int(chat.id), (getattr(chat, "title", None) or ("@" + username))
+        return "user", int(chat.id), (getattr(chat, "first_name", None) or ("@" + username))
+
+    if re.fullmatch(r"\\d+", target):
+        return "user", int(target), target
+    raise ValueError("Укажите ID пользователя, @username или ID=-100... для группы/канала.")
+
+
+@bot.message_handler(func=is_setmute_trigger)
+def setmute_cmd(message):
+    if not message.from_user or int(message.from_user.id) != ADMIN_ID:
+        return
+    parts = (message.text or "").strip().split(maxsplit=2)
+    if len(parts) != 3:
+        bot.reply_to(
+            message,
+            "Использование: /setmute ID_ИЛИ_@username ВРЕМЯ_В_МИНУТАХ\\n"
+            "Примеры:\\n"
+            "/setmute @username 5 — мут пользователя на 5 минут\\n"
+            "/setmute ID=-100123456789 0.5 — мут чата на 30 секунд",
+        )
+        return
+    target, duration_raw = parts[1], parts[2].replace(",", ".")
+    try:
+        duration_minutes = float(duration_raw)
+        if not (0 < duration_minutes <= 525600):
+            raise ValueError("Время должно быть больше 0 и не превышать 365 дней.")
+        target_type, target_id, target_name = _resolve_setmute_target(target)
+    except ValueError as e:
+        bot.reply_to(message, f"❌ {e}")
+        return
+
+    now = time.time()
+    expires_at = now + duration_minutes * 60
+    with db() as conn:
+        conn.execute(
+            """INSERT INTO mutes(target_type, target_id, expires_at, created_by, created_at)
+               VALUES(?, ?, ?, ?, ?)
+               ON CONFLICT(target_type, target_id) DO UPDATE SET
+                   expires_at=excluded.expires_at,
+                   created_by=excluded.created_by,
+                   created_at=excluded.created_at""",
+            (target_type, target_id, expires_at, int(message.from_user.id), now),
+        )
+    duration_text = _format_mute_time(duration_minutes * 60)
+    kind = "чата" if target_type == "chat" else "пользователя"
+    bot.reply_to(
+        message,
+        f"🔇 Мут установлен для {kind} {target_name}.\\n"
+        f"⏳ Длительность: {duration_text}.",
+    )
+
 
 @bot.message_handler(func=is_market_trigger)
 def market_cmd(message):
