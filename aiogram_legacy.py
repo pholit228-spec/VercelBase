@@ -69,6 +69,7 @@ class TeleBot:
         self._bot: AiogramBot | None = None
         self._loop: asyncio.AbstractEventLoop | None = None
         self._message_handlers: list[_MessageHandler] = []
+        self._channel_post_handlers: list[_MessageHandler] = []
         self._callback_handlers: list[_CallbackHandler] = []
         self._chat_member_handlers: list[_ChatMemberHandler] = []
 
@@ -91,6 +92,23 @@ class TeleBot:
         def decorator(fn):
             commands = kwargs.get("commands")
             self._message_handlers.append(
+                _MessageHandler(
+                    func=kwargs.get("func"),
+                    commands=list(commands) if commands else None,
+                    regexp=kwargs.get("regexp"),
+                    content_types=list(kwargs.get("content_types") or []) or None,
+                    chat_types=list(kwargs.get("chat_types") or []) or None,
+                    handler=fn,
+                )
+            )
+            return fn
+        return decorator
+
+    def channel_post_handler(self, **kwargs):
+        """Register a legacy handler for Telegram channel posts."""
+        def decorator(fn):
+            commands = kwargs.get("commands")
+            self._channel_post_handlers.append(
                 _MessageHandler(
                     func=kwargs.get("func"),
                     commands=list(commands) if commands else None,
@@ -217,6 +235,38 @@ class TeleBot:
             flush=True,
         )
 
+    async def dispatch_channel_post(self, message) -> None:
+        """Dispatch channel posts through the legacy-compatible handler filters."""
+        text = (getattr(message, "text", None) or "").strip()
+        command = text.split()[0].split("@", 1)[0].lower() if text.startswith("/") else ""
+        matched = 0
+
+        for entry in self._channel_post_handlers:
+            if self._message_matches(entry, message):
+                matched += 1
+                name = getattr(entry.handler, "__name__", repr(entry.handler))
+                print(
+                    f"[legacy] dispatch channel_post command={command or '<text>'} "
+                    f"handler={name} commands={entry.commands}",
+                    flush=True,
+                )
+                try:
+                    await asyncio.to_thread(entry.handler, message)
+                except Exception:
+                    print(
+                        f"[legacy] CHANNEL POST HANDLER ERROR handler={name}",
+                        flush=True,
+                    )
+                    traceback.print_exc()
+                    continue
+                return
+
+        print(
+            f"[legacy] NO CHANNEL POST HANDLER command={command or '<text>'} "
+            f"registered={len(self._channel_post_handlers)} matched={matched}",
+            flush=True,
+        )
+
     async def dispatch_callback(self, call) -> None:
         for entry in self._callback_handlers:
             try:
@@ -252,6 +302,8 @@ class TeleBot:
                 update = raw if isinstance(raw, Update) else Update.model_validate(raw)
                 if update.message:
                     await self.dispatch_message(update.message)
+                if update.channel_post:
+                    await self.dispatch_channel_post(update.channel_post)
                 if update.callback_query:
                     await self.dispatch_callback(update.callback_query)
                 if update.chat_member:
