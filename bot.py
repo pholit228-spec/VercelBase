@@ -1620,9 +1620,9 @@ def setmute_cmd(message):
     if len(parts) != 3:
         bot.reply_to(
             message,
-            "Использование: /setmute ID_ИЛИ_@username ВРЕМЯ_В_МИНУТАХ\\n"
-            "Примеры:\\n"
-            "/setmute @username 5 — мут пользователя на 5 минут\\n"
+            "Использование: /setmute ID_ИЛИ_@username ВРЕМЯ_В_МИНУТАХ\n"
+            "Примеры:\n"
+            "/setmute @username 5 — мут пользователя на 5 минут\n"
             "/setmute ID=-100123456789 0.5 — мут чата на 30 секунд",
         )
         return
@@ -1652,7 +1652,7 @@ def setmute_cmd(message):
     kind = "чата" if target_type == "chat" else "пользователя"
     bot.reply_to(
         message,
-        f"🔇 Мут установлен для {kind} {target_name}.\\n"
+        f"🔇 Мут установлен для {kind} {target_name}.\n"
         f"⏳ Длительность: {duration_text}.",
     )
 
