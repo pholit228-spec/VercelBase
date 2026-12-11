@@ -1550,14 +1550,14 @@ def mute_callback_guard(call):
 
 def is_setmute_trigger(message) -> bool:
     text = (getattr(message, "text", None) or "").strip()
-    return bool(re.match(r"^/setmute(?:@[A-Za-z0-9_]+)?(?:\\s|$)", text, flags=re.I))
+    return bool(re.match(r"^/setmute(?:@[A-Za-z0-9_]+)?(?:\s|$)", text, flags=re.I))
 
 
 def _resolve_setmute_target(target: str):
     # ID=... однозначно означает группу/канал.
     if target.upper().startswith("ID="):
         raw_id = target[3:]
-        if not re.fullmatch(r"-?\\d+", raw_id):
+        if not re.fullmatch(r"-?\d+", raw_id):
             raise ValueError("После ID= укажите числовой ID группы или канала.")
         chat_id = int(raw_id)
         try:
@@ -1601,7 +1601,7 @@ def _resolve_setmute_target(target: str):
             return "chat", int(chat.id), (getattr(chat, "title", None) or ("@" + username))
         return "user", int(chat.id), (getattr(chat, "first_name", None) or ("@" + username))
 
-    if re.fullmatch(r"\\d+", target):
+    if re.fullmatch(r"\d+", target):
         return "user", int(target), target
     raise ValueError("Укажите ID пользователя, @username или ID=-100... для группы/канала.")
 
