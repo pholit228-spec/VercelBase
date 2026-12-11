@@ -1468,8 +1468,8 @@ def _is_message_muted(message) -> bool:
         if expires:
             _mute_notice(
                 message,
-                f"🔇 У вас действует мут ещё {_format_mute_time(expires - now)}. "
-                "Использование бота временно ограничено.",
+                "Вас замутил администратор. Дождитесь ещё: "
+                f"'{_format_mute_time(expires - now)}'",
             )
             return True
 
@@ -1655,6 +1655,44 @@ def setmute_cmd(message):
         f"🔇 Мут установлен для {kind} {target_name}.\n"
         f"⏳ Длительность: {duration_text}.",
     )
+
+
+def is_setunmute_trigger(message) -> bool:
+    text = (getattr(message, "text", None) or "").strip()
+    return bool(re.match(r"^/setunmute(?:@[A-Za-z0-9_]+)?(?:\\s|$)", text, flags=re.I))
+
+
+@bot.message_handler(func=is_setunmute_trigger)
+def setunmute_cmd(message):
+    if not message.from_user or int(message.from_user.id) != ADMIN_ID:
+        return
+
+    parts = (message.text or "").strip().split(maxsplit=1)
+    if len(parts) != 2:
+        bot.reply_to(
+            message,
+            "Использование: /setunmute ID_ИЛИ_@username\\n"
+            "Пример: /setunmute @username",
+        )
+        return
+
+    try:
+        target_type, target_id, target_name = _resolve_setmute_target(parts[1])
+    except ValueError as e:
+        bot.reply_to(message, f"❌ {e}")
+        return
+
+    with db() as conn:
+        cur = conn.execute(
+            "DELETE FROM mutes WHERE target_type=? AND target_id=?",
+            (target_type, target_id),
+        )
+
+    if cur.rowcount:
+        kind = "чата" if target_type == "chat" else "пользователя"
+        bot.reply_to(message, f"🔊 Мут {kind} {target_name} снят.")
+    else:
+        bot.reply_to(message, f"ℹ️ Для {target_name} активный мут не найден.")
 
 
 @bot.message_handler(func=is_market_trigger)
