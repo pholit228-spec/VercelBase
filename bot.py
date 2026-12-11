@@ -1491,6 +1491,12 @@ def _is_message_muted(message) -> bool:
         "text", "audio", "document", "photo", "sticker", "video",
         "video_note", "voice", "location", "contact", "venue",
         "animation", "game", "poll", "dice", "web_app_data",
+        "new_chat_members", "left_chat_member", "new_chat_title", "new_chat_photo",
+        "delete_chat_photo", "group_chat_created", "supergroup_chat_created",
+        "channel_chat_created", "migrate_to_chat_id", "migrate_from_chat_id",
+        "pinned_message", "forum_topic_created", "forum_topic_closed",
+        "forum_topic_reopened", "general_forum_topic_hidden",
+        "general_forum_topic_unhidden", "write_access_allowed",
     ],
     func=_is_message_muted,
 )
@@ -4704,7 +4710,7 @@ WEBHOOK_SECRET = (
 PORT = int(os.environ.get("PORT", "8080"))
 
 # Telegram должен присылать и сообщения, и нажатия inline-кнопок (callback_query).
-WEBHOOK_ALLOWED_UPDATES = ["message", "callback_query", "chat_member"]
+WEBHOOK_ALLOWED_UPDATES = ["message", "channel_post", "callback_query", "chat_member"]
 _webhook_lock = threading.Lock()
 _webhook_checked_at = 0.0
 
