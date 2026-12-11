@@ -4735,7 +4735,7 @@ def ensure_webhook(force: bool = False) -> bool:
             info = bot.get_webhook_info()
             allowed = list(getattr(info, "allowed_updates", None) or [])
             # пустой список = «по умолчанию», в него callback_query входит
-            if getattr(info, "url", "") == target and (not allowed or "callback_query" in allowed):
+            if getattr(info, "url", "") == target and (not allowed or ("callback_query" in allowed and "channel_post" in allowed)):
                 return True
             print(f"[webhook] настройки устарели (url={getattr(info, 'url', '')}, "
                   f"allowed={allowed}) — перерегистрирую", flush=True)
