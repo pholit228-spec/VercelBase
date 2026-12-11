@@ -1659,7 +1659,7 @@ def setmute_cmd(message):
 
 def is_setunmute_trigger(message) -> bool:
     text = (getattr(message, "text", None) or "").strip()
-    return bool(re.match(r"^/setunmute(?:@[A-Za-z0-9_]+)?(?:\\s|$)", text, flags=re.I))
+    return bool(re.match(r"^/setunmute(?:@[A-Za-z0-9_]+)?(?:\s|$)", text, flags=re.I))
 
 
 @bot.message_handler(func=is_setunmute_trigger)
@@ -1671,7 +1671,7 @@ def setunmute_cmd(message):
     if len(parts) != 2:
         bot.reply_to(
             message,
-            "Использование: /setunmute ID_ИЛИ_@username\\n"
+            "Использование: /setunmute ID_ИЛИ_@username\n"
             "Пример: /setunmute @username",
         )
         return
