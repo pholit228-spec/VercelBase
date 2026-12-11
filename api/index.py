@@ -364,6 +364,12 @@ async def _all_messages(message):
     await handle_largo_help(message)
 
 
+@_router.channel_post()
+async def _all_channel_posts(message):
+    legacy = _get_legacy_bot()
+    await legacy.bot.dispatch_channel_post(message)
+
+
 @_router.callback_query()
 async def _all_callbacks(callback):
     legacy = _get_legacy_bot()
