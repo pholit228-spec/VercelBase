@@ -4078,26 +4078,38 @@ def give_cmd(message):
 # ---------- /setslime (только админ) ----------
 @bot.message_handler(func=is_setslime_trigger)
 def setslime_cmd(message):
-    if message.from_user.id != ADMIN_ID:
+    if not message.from_user or message.from_user.id != ADMIN_ID:
         bot.reply_to(message, "❌ Только админ может использовать эту команду\\.", parse_mode="MarkdownV2")
         return
 
-    text = message.text.strip()
+    text = (message.text or "").strip()
     parts0 = text.split(maxsplit=1)
     rest = parts0[1].strip() if len(parts0) > 1 else ""
-    parts = rest.split(maxsplit=1)
+    parts = rest.split(maxsplit=2)
 
     if len(parts) < 2:
         bot.reply_to(
             message,
-            "❌ Использование:\n"
-            "`/setslime @username розовый`\n"
-            "`/setslime 123456789 золотой`",
+            "❌ Использование:\\n"
+            "\\`/setslime @username розовый 15\\`\\n"
+            "\\`/setslime 123456789 золотой 3\\`\\n"
+            "Количество необязательно (по умолчанию 1).",
             parse_mode="MarkdownV2",
         )
         return
 
     target_raw, slime_name = parts[0], parts[1].strip()
+    amount = 1
+    if len(parts) == 3:
+        try:
+            amount = int(parts[2])
+        except ValueError:
+            bot.reply_to(message, "❌ Количество должно быть целым числом.")
+            return
+    if amount < 1 or amount > 1000:
+        bot.reply_to(message, "❌ Можно выдать от 1 до 1000 слаймов за команду.")
+        return
+
     found = find_user_by_username(target_raw)
     if not found:
         bot.reply_to(
@@ -4118,8 +4130,10 @@ def setslime_cmd(message):
         )
         return
 
-    add_to_collection(target_id, key)
-    # Убедимся, что юзер есть в users
+    # Создаём полноценную запись коллекции и индивидуальный экземпляр для каждого слайма.
+    for _ in range(amount):
+        add_to_collection(target_id, key)
+
     with db() as conn:
         conn.execute(
             """INSERT INTO users(user_id, username, first_name, updated_at, new_bucks, last_passive)
@@ -4129,25 +4143,27 @@ def setslime_cmd(message):
         )
 
     slime_disp = esc(slimes[key].get("Name", key))
+    slime_word = "слайм" if amount == 1 else "слаймов"
     bot.reply_to(
         message,
-        f"✅ *Слайм выдан*\n"
-        f"{'\\_' * 14}\n"
-        f"• Игрок: *{esc(target_display)}* \\(`{target_id}`\\)\n"
-        f"• Слайм: *{slime_disp}*",
+        f"✅ *Слаймы выданы*\\n"
+        f"{'\\\\_' * 14}\\n"
+        f"• Игрок: *{esc(target_display)}* \\(`{target_id}`\\)\\n"
+        f"• Слайм: *{slime_disp}*\\n"
+        f"• Количество: *{amount}* {slime_word}",
         parse_mode="MarkdownV2",
     )
 
     try:
         bot.send_message(
             target_id,
-            f"🎁 *Админ выдал вам слайма\\!*\n"
-            f"• Слайм: *{slime_disp}*",
+            f"🎁 *Админ выдал вам слаймов\\!*\\n"
+            f"• Слайм: *{slime_disp}*\\n"
+            f"• Количество: *{amount}* {slime_word}",
             parse_mode="MarkdownV2",
         )
     except Exception:
         pass
-
 
 # ---------- /styles ----------
 @bot.message_handler(func=is_styles_trigger)
