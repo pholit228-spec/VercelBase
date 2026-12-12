@@ -216,9 +216,11 @@ async def _dispatch_update(raw: dict):
         update = Update.model_validate(raw)
         await _aiogram_dispatcher.feed_update(bot, update)
     finally:
-        if bot is not None:
-            await bot.session.close()
-        _dispatch_lock.release()
+        try:
+            if bot is not None:
+                await bot.session.close()
+        finally:
+            _dispatch_lock.release()
 
 def _group_greeting(chat_id: int):
     """Return the saved greeting for a group, or None when it is not configured."""
