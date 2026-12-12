@@ -5,6 +5,7 @@ import ast
 import hashlib
 import os
 import sys
+import threading
 import traceback
 import importlib.util
 from pathlib import Path
@@ -46,6 +47,12 @@ app = Flask(__name__)
 
 _legacy_bot = None
 _db_checked = False
+
+# В одном тёплом Vercel-инстансе legacy TeleBot — singleton, а Bot/event loop
+# создаются на каждый webhook. Без блокировки параллельные запросы перезаписывают
+# legacy.bot._bot/_loop друг у друга; ответы уходят в уже закрытую сессию.
+_dispatch_lock = threading.Lock()
+
 _aiogram_dispatcher = Dispatcher()
 _router = Router()
 _aiogram_dispatcher.include_router(_router)
@@ -195,18 +202,23 @@ def _install_auto_delete(bot: Bot) -> None:
 
 
 async def _dispatch_update(raw: dict):
-    legacy = _get_legacy_bot()
-    bot = Bot(BOT_TOKEN)
-    _install_auto_delete(bot)
-
-    legacy.bot.bind(bot, asyncio.get_running_loop())
-
+    # legacy.bot хранит одну пару _bot/_loop. Сериализуем обработку в пределах
+    # процесса, чтобы соседний webhook не заменил привязку до завершения handler.
+    await asyncio.to_thread(_dispatch_lock.acquire)
+    bot = None
     try:
+        legacy = _get_legacy_bot()
+        bot = Bot(BOT_TOKEN)
+        _install_auto_delete(bot)
+
+        legacy.bot.bind(bot, asyncio.get_running_loop())
+
         update = Update.model_validate(raw)
         await _aiogram_dispatcher.feed_update(bot, update)
     finally:
-        await bot.session.close()
-
+        if bot is not None:
+            await bot.session.close()
+        _dispatch_lock.release()
 
 def _group_greeting(chat_id: int):
     """Return the saved greeting for a group, or None when it is not configured."""
