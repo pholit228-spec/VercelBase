@@ -4146,10 +4146,10 @@ def setslime_cmd(message):
     slime_word = "слайм" if amount == 1 else "слаймов"
     bot.reply_to(
         message,
-        f"✅ *Слаймы выданы*\\n"
-        f"{'\\\\_' * 14}\\n"
-        f"• Игрок: *{esc(target_display)}* \\(`{target_id}`\\)\\n"
-        f"• Слайм: *{slime_disp}*\\n"
+        f"✅ *Слаймы выданы*\n"
+        "━━━━━━━━━━━━━━\n"
+        f"• Игрок: *{esc(target_display)}* — ID `{target_id}`\n"
+        f"• Слайм: *{slime_disp}*\n"
         f"• Количество: *{amount}* {slime_word}",
         parse_mode="MarkdownV2",
     )
@@ -4157,8 +4157,8 @@ def setslime_cmd(message):
     try:
         bot.send_message(
             target_id,
-            f"🎁 *Админ выдал вам слаймов\\!*\\n"
-            f"• Слайм: *{slime_disp}*\\n"
+            f"🎁 *Админ выдал вам слаймов\!*\n"
+            f"• Слайм: *{slime_disp}*\n"
             f"• Количество: *{amount}* {slime_word}",
             parse_mode="MarkdownV2",
         )
