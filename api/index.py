@@ -57,6 +57,47 @@ _aiogram_dispatcher = Dispatcher()
 _router = Router()
 _aiogram_dispatcher.include_router(_router)
 
+def _register_telegram_webhook():
+    """Point Telegram updates at this Render service after every process start."""
+    webhook_base = (
+        os.environ.get("WEBHOOK_URL")
+        or os.environ.get("RENDER_EXTERNAL_URL")
+        or ""
+    ).strip().rstrip("/")
+    if not webhook_base:
+        raise RuntimeError(
+            "WEBHOOK_URL and RENDER_EXTERNAL_URL are both missing; "
+            "cannot register Telegram webhook"
+        )
+
+    async def _register():
+        bot = Bot(BOT_TOKEN)
+        try:
+            url = f"{webhook_base}/webhook"
+            await bot.set_webhook(
+                url=url,
+                secret_token=WEBHOOK_SECRET,
+                allowed_updates=[
+                    "message",
+                    "callback_query",
+                    "channel_post",
+                    "chat_member",
+                ],
+            )
+            info = await bot.get_webhook_info()
+            print(
+                f"[startup] Telegram webhook registered: {info.url}; "
+                f"pending_updates={info.pending_update_count}",
+                flush=True,
+            )
+        finally:
+            await bot.session.close()
+
+    asyncio.run(_register())
+
+
+_register_telegram_webhook()
+
 
 def _load_legacy_bot():
     """Load bot.py while replacing its old TeleBot import with our aiogram facade."""
