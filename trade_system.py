@@ -6,7 +6,7 @@ from pg_backend import connect
 FEE=75; SLOTS=9
 TRADE={"trade","трейд","обмен","размен"}
 ACCEPT={"confirm","подтвердить","принять"}
-YES={"yes","да"}; NO={"no","нет","отклонить","отклонитьтрейд","decline","reject"}
+DECLINE={"отклонить","отклонитьтрейд","decline","reject"}
 ADD={"add","добавить","новый"}; REMOVE={"remove","убрать","удалить"}; CLEAR={"clear","очистить"}
 _READY=False
 
@@ -147,7 +147,7 @@ async def render(legacy,bot,sid):
             if it:
                 a=fit(art(legacy,str(it["slime_key"])),(145,145))
                 if a:im.paste(a,(x+(lw-a.width)//2,y+(lh-a.height)//2),a)
-    state={"pending":"Ожидание принятия","active":"Добавляйте слаймов","voting":"Подтвердите /yes или /no","completed":"Завершён"}.get(str(r["status"]),str(r["status"]))
+    state={"pending":"Ожидание принятия","active":"Добавляйте слаймов","voting":"Подтвердите /подтвердить или /отклонить","completed":"Завершён"}.get(str(r["status"]),str(r["status"]))
     d.text((mid,1025),f"Трейд • комиссия {FEE} баксов • {state}",font=font(28,True),fill="#66687d",anchor="mm")
     b=io.BytesIO(); im.save(b,"PNG",optimize=True); return b.getvalue()
 
@@ -166,9 +166,9 @@ async def start(legacy,msg,bot,raw):
         c.execute("""INSERT INTO trade_sessions(id,chat_id,initiator_id,target_id,status,created_at,updated_at)
             VALUES(?,?,?,?,?,?,?)""",(sid,msg.chat.id,me,tid,"pending",now,now));c.commit()
     finally:c.close()
-    await msg.answer(f"Трейд отправлен пользователю {name}. Ждём /confirm или /принять.")
+    await msg.answer(f"Трейд отправлен пользователю {name}. Ждём /подтвердить.")
     target_chat=msg.chat.id if msg.chat.type in {"group","supergroup"} else tid
-    try:await bot.send_message(target_chat,f"Вам предлагают трейд. Команда: /confirm или /принять. Комиссия: {FEE} баксов с каждого.")
+    try:await bot.send_message(target_chat,f"Вам предлагают трейд. Команда: /подтвердить. Комиссия: {FEE} баксов с каждого.")
     except Exception:pass
 
 async def accept(legacy,msg,bot):
@@ -269,7 +269,11 @@ async def handle_message(legacy,msg):
                 await board(legacy,msg,str(r["id"]),bot,"Ваши клетки очищены.")
         else:await start(legacy,msg,bot,a[0])
         return True
-    if n in ACCEPT:await accept(legacy,msg,bot);return True
+    if n in ACCEPT:
+        r=active(int(msg.from_user.id))
+        if r and str(r["status"]) in {"active","voting"}:await vote(legacy,msg,bot,True)
+        else:await accept(legacy,msg,bot)
+        return True
     if n in ADD and a:await add(legacy,msg,bot," ".join(a));return True
     if n in REMOVE and a:await remove(legacy,msg,bot," ".join(a));return True
     if n in CLEAR:
@@ -280,6 +284,5 @@ async def handle_message(legacy,msg):
             finally:c.close()
             await board(legacy,msg,str(r["id"]),bot,"Ваши клетки очищены.")
         return True
-    if n in YES:await vote(legacy,msg,bot,True);return True
-    if n in NO:await vote(legacy,msg,bot,False);return True
+    if n in DECLINE:await vote(legacy,msg,bot,False);return True
     return False
