@@ -235,8 +235,10 @@ def _install_auto_delete(bot: Bot) -> None:
         original = getattr(bot, method_name)
 
         async def wrapped(*args, _original=original, **kwargs):
+            skip_auto_delete = bool(kwargs.pop("_skip_auto_delete", False))
             sent = await _original(*args, **kwargs)
-            _track_bot_message(sent)
+            if not skip_auto_delete:
+                _track_bot_message(sent)
             return sent
 
         setattr(bot, method_name, wrapped)
