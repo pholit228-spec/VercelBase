@@ -1032,7 +1032,7 @@ def broadcast_text(text: str) -> dict:
 
         for attempt in range(2):
             try:
-                bot.send_message(chat_id, text)
+                bot.send_message(chat_id, text, _skip_auto_delete=True)
                 stats["sent"] += 1
                 stats["private" if is_private else "groups"] += 1
                 break
@@ -4936,7 +4936,7 @@ def setmsg_cmd(message):
             return
 
         try:
-            bot.send_message(target_chat_id, phrase)
+            bot.send_message(target_chat_id, phrase, _skip_auto_delete=True)
             bot.reply_to(message, f"✅ Отправлено чату ID={target_chat_id}.")
         except Exception as e:
             code, desc, _ = _tg_error_info(e)
@@ -4982,7 +4982,7 @@ def setmsg_cmd(message):
                 return
 
         try:
-            bot.send_message(target_chat_id, phrase)
+            bot.send_message(target_chat_id, phrase, _skip_auto_delete=True)
             bot.reply_to(message, f"✅ Отправлено {target_kind} @{target_username}.")
         except Exception as e:
             code, desc, _ = _tg_error_info(e)
