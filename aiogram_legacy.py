@@ -314,12 +314,19 @@ class TeleBot:
         chat_id = message.chat.id
         reply_to = getattr(message, "message_id", None)
 
+        # Keep /setmsg confirmations and error reports in the chat permanently.
+        # The actual broadcast messages already use _skip_auto_delete=True.
+        command_text = (getattr(message, "text", None) or "").strip()
+        command = command_text.split(maxsplit=1)[0].split("@", 1)[0].lower() if command_text.startswith("/") else ""
+        skip_auto_delete = command == "/setmsg"
+
         async def send():
             try:
                 return await self._bot.send_message(
                     chat_id=chat_id,
                     text=text,
                     reply_to_message_id=reply_to,
+                    _skip_auto_delete=skip_auto_delete,
                     **kwargs,
                 )
             except TelegramBadRequest as exc:
@@ -332,6 +339,7 @@ class TeleBot:
                 return await self._bot.send_message(
                     chat_id=chat_id,
                     text=text,
+                    _skip_auto_delete=skip_auto_delete,
                     **kwargs,
                 )
 
