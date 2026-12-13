@@ -217,7 +217,7 @@ async def remove(legacy,msg,bot,arg):
 
 async def vote(legacy,msg,bot,yes):
     me=int(msg.from_user.id);r=active(me)
-    if not r or str(r["status"]) not in {"active","voting"}:await msg.answer("Сейчас нет трейда для подтверждения.");return
+    if not r or (str(r["status"]) not in {"active","voting"} and not (not yes and str(r["status"])=="pending")):await msg.answer("Сейчас нет трейда для подтверждения.");return
     sid=str(r["id"]);c=connect()
     try:
         if not yes:
