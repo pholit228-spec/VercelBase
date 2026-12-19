@@ -97,7 +97,8 @@ def _register_telegram_webhook():
     asyncio.run(_register())
 
 
-_register_telegram_webhook()
+# Telegram webhook is configured once externally. Do not call setWebhook
+# during Gunicorn worker imports: every worker would race and hit Telegram flood limits.
 
 
 def _load_legacy_bot():
