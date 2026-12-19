@@ -6,6 +6,7 @@ import hashlib
 import os
 import sys
 import threading
+import time
 import traceback
 import importlib.util
 from pathlib import Path
@@ -497,6 +498,33 @@ def _check_secret():
     if request.headers.get("X-Telegram-Bot-Api-Secret-Token") != WEBHOOK_SECRET:
         abort(403)
 
+def _update_message_timestamp(raw: dict):
+    """Return the Telegram message timestamp when this update contains one."""
+    for key in ("message", "edited_message", "channel_post", "edited_channel_post"):
+        item = raw.get(key)
+        if isinstance(item, dict) and item.get("date") is not None:
+            return item.get("date")
+
+    callback = raw.get("callback_query")
+    if isinstance(callback, dict):
+        message = callback.get("message")
+        if isinstance(message, dict) and message.get("date") is not None:
+            return message.get("date")
+
+    return None
+
+
+def _is_stale_update(raw: dict, max_age_seconds: int = 60) -> bool:
+    """Ignore delayed message updates before any database work."""
+    timestamp = _update_message_timestamp(raw)
+    if timestamp is None:
+        return False
+    try:
+        age = time.time() - float(timestamp)
+    except (TypeError, ValueError):
+        return False
+    return age > max_age_seconds
+
 
 @app.route("/", methods=["GET", "HEAD"])
 def health():
@@ -581,6 +609,17 @@ async def webhook():
             return "Invalid update_id", 400
 
         print(f"[webhook] received update_id={update_id}", flush=True)
+
+        # Skip delayed Telegram messages before Neon access and dispatch locking.
+        # HTTP 200 tells Telegram not to retry an update we intentionally ignore.
+        if _is_stale_update(raw):
+            timestamp = _update_message_timestamp(raw)
+            age = int(time.time() - float(timestamp))
+            print(
+                f"[webhook] stale update ignored update_id={update_id} age={age}s",
+                flush=True,
+            )
+            return "Stale update ignored", 200
 
         if not _claim_update(update_id):
             print(f"[webhook] duplicate ignored update_id={update_id}", flush=True)
