@@ -46,11 +46,6 @@ import sitecustomize  # noqa: F401,E402
 
 app = Flask(__name__)
 
-# Keep Telegram pointed at this Render instance whenever its single Gunicorn
-# worker starts. This service runs one worker, so registration cannot race
-# between multiple workers; it also repairs a stale webhook after restarts.
-_register_telegram_webhook()
-
 _legacy_bot = None
 _db_checked = False
 
@@ -100,6 +95,12 @@ def _register_telegram_webhook():
             await bot.session.close()
 
     asyncio.run(_register())
+
+
+# Keep Telegram pointed at this Render instance whenever its single Gunicorn
+# worker starts. This service runs one worker, so registration cannot race
+# between multiple workers; it also repairs a stale webhook after restarts.
+_register_telegram_webhook()
 
 
 # Telegram webhook is configured once externally. Do not call setWebhook
