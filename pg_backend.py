@@ -1,5 +1,6 @@
 import os
 import re
+import time
 from contextlib import contextmanager
 
 import psycopg
@@ -143,7 +144,20 @@ class CompatConnection:
 def connect():
     if not DATABASE_URL:
         raise RuntimeError("DATABASE_URL is not configured")
-    return CompatConnection(psycopg.connect(DATABASE_URL, connect_timeout=10))
+
+    # Neon/serverless poolers can occasionally close a TLS connection during
+    # handshake. Retry only connection-level failures; never replay SQL here.
+    # This keeps retries safe for both reads and writes because no statement
+    # has been sent until psycopg.connect() has returned successfully.
+    delays = (0.4, 1.0)
+    for attempt in range(3):
+        try:
+            raw_conn = psycopg.connect(DATABASE_URL, connect_timeout=5)
+            return CompatConnection(raw_conn)
+        except psycopg.OperationalError:
+            if attempt >= len(delays):
+                raise
+            time.sleep(delays[attempt])
 
 @contextmanager
 def db():
